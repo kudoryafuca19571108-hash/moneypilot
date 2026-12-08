@@ -1,0 +1,45 @@
+name: Deploy to GitHub Pages
+
+# main への push でアプリ本体（静的ファイル）だけを公開する。
+# tests / docs / tools / 開発用ファイルは公開対象に含めない。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 静的チェック
+        run: node tools/check.mjs
+      - name: ユニットテスト
+        run: npm run test:unit
+      - name: 公開ファイルを集める（アプリ本体のみ）
+        run: |
+          mkdir _site
+          cp -r index.html manifest.webmanifest sw.js css js icons _site/
+          touch _site/.nojekyll
+          find _site -type f | sort
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

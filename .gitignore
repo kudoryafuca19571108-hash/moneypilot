@@ -1,0 +1,16 @@
+# 依存・一時ファイル
+node_modules/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+Thumbs.db
+
+# 個人データの混入防止（バックアップ・CSV・暗号化バックアップはリポジトリに入れない）
+*.mpbackup
+moneypilot-backup-*.json
+moneypilot-before-restore-*.json
+moneypilot-transactions-*.csv
+*.csv
+private/
+data/

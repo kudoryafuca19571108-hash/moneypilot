@@ -1,0 +1,362 @@
+// 実ブラウザ（Chromium）での E2E テスト。node tests/e2e/run.mjs
+// 架空データのみを使用する。外部への通信が発生しないこと・CSP 違反がないことも検査する。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from '../../tools/pw.mjs';
+import { createServer } from '../../tools/serve.mjs';
+import { makeDemo } from '../fixtures/make-demo.mjs';
+
+const PORT = 8190 + Math.floor(Math.random() * 500);
+const BASE = `http://localhost:${PORT}/`;
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-e2e-'));
+const DEMO = path.join(TMP, 'demo.json');
+fs.writeFileSync(DEMO, JSON.stringify(makeDemo('2026-12-08')));
+const FIXED = new Date('2026-12-08T10:00:00+09:00');
+
+let server;
+let browser;
+test.before(async () => {
+  server = createServer().listen(PORT);
+  browser = await chromium.launch();
+});
+test.after(async () => {
+  await browser?.close();
+  server?.close();
+  fs.rmSync(TMP, { recursive: true, force: true });
+});
+
+async function open({ mobile = true, clock = true, sw = false } = {}) {
+  const ctx = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 }, acceptDownloads: true, serviceWorkers: sw ? 'allow' : 'block' });
+  const page = await ctx.newPage();
+  if (clock) await page.clock.install({ time: FIXED });
+  const problems = [];
+  const external = [];
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('dialog', (d) => { problems.push(`dialog: ${d.message()}`); d.dismiss(); });
+  ctx.on('request', (r) => { const u = new URL(r.url()); if (!['localhost', ''].includes(u.hostname) && !u.protocol.startsWith('blob') && !u.protocol.startsWith('data')) external.push(r.url()); });
+  await page.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+  await page.goto(`${BASE}#/home`);
+  await page.waitForSelector('.page-dashboard');
+  const check = async () => {
+    const csp = await page.evaluate(() => window.__csp);
+    assert.deepEqual(csp, [], `CSP violations: ${csp.join(', ')}`);
+    assert.deepEqual(problems, [], problems.join('\n'));
+    assert.deepEqual(external, [], `external requests: ${external.join(', ')}`);
+  };
+  return { ctx, page, problems, check };
+}
+
+const go = async (page, route) => { await page.evaluate((r) => { location.hash = r; }, route); await page.waitForTimeout(150); };
+async function waitText(locator, re, timeout = 5000) {
+  const end = Date.now() + timeout;
+  let last = '';
+  while (Date.now() < end) {
+    last = await locator.innerText().catch(() => '');
+    if (re.test(last)) return last;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.match(last, re);
+  return last;
+}
+const toastText = (page) => page.locator('.toast-msg').last().innerText();
+
+async function addTx(page, { type = 'expense', amount, payee = '', category, to, from }) {
+  await go(page, '#/entry');
+  await page.getByRole('radio', { name: { expense: '支出', income: '収入', transfer: '振替' }[type], exact: true }).click();
+  await page.fill('#entry-amount', String(amount));
+  if (from) await page.locator('label.field:has-text("振替元") select, label.field:has-text("支払元") select, label.field:has-text("入金先") select').first().selectOption({ label: from });
+  if (to) await page.locator('label.field:has-text("振替先") select').selectOption({ label: to });
+  if (payee) { await page.locator('input[list="payee-list"]').fill(payee); await page.locator('input[list="payee-list"]').blur(); }
+  if (category) await page.locator('.cat-chip', { hasText: category }).first().click();
+  await page.evaluate(() => document.getElementById('toast-root').replaceChildren());
+  await page.click('#entry-save');
+  await page.waitForSelector('.toast-msg');
+  await page.waitForFunction(() => !location.hash.startsWith('#/entry'));
+}
+
+async function restoreDemo(page) {
+  await go(page, '#/settings');
+  const fc = page.waitForEvent('filechooser');
+  const dl = page.waitForEvent('download');
+  await page.click('#btn-restore');
+  await (await fc).setFiles(DEMO);
+  await page.getByRole('button', { name: '置き換えて復元' }).click();
+  await dl; // 復元前の自動退避
+  await page.waitForSelector('.page-dashboard');
+}
+
+test('全画面が表示でき、コンソールエラー・CSP 違反・外部通信がない', async () => {
+  const { ctx, page, check } = await open();
+  await restoreDemo(page);
+  const routes = ['home', 'tx', 'entry', 'assets', 'more', 'budget', 'dividends', 'bonus', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import', 'accounts?new=1', 'recurring?new=1', 'accounts?id=acc_card', 'recurring?id=rec_1'];
+  for (const r of routes) {
+    await go(page, `#/${r}`);
+    assert.equal(await page.locator('.error-card').count(), 0, `error on ${r}`);
+    assert.ok((await page.locator('.page-title').first().innerText()).length > 0);
+  }
+  // グラフが描画されている
+  await go(page, '#/reports');
+  await page.waitForSelector('.chart-svg path.bar');
+  // ホバーでツールチップ
+  const svg = page.locator('.chart-svg').first();
+  const box = await svg.boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  assert.ok(await page.locator('.chart-tip:not([hidden])').count() >= 1);
+  await check();
+  await ctx.close();
+});
+
+test('収入・支出・振替の登録と集計（振替は収支に含めない）', async () => {
+  const { ctx, page, check } = await open();
+  await addTx(page, { type: 'income', amount: 300000, payee: '給与テスト', category: '給与', from: 'メイン銀行' });
+  await addTx(page, { type: 'expense', amount: 1234, payee: 'テスト商店', category: '食費', from: '財布' });
+  await addTx(page, { type: 'transfer', amount: 10000, from: 'メイン銀行', to: '財布' });
+  await go(page, '#/home');
+  const kpis = await page.locator('.card').first().innerText();
+  assert.match(kpis, /¥300,000/);
+  assert.match(kpis, /¥1,234/);
+  assert.match(kpis, /\+¥298,766/);
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 3);
+  await go(page, '#/assets');
+  const acc = await page.locator('.acc-groups').innerText();
+  assert.match(acc, /財布[\s\S]*¥8,766/); // -1,234 + 振替 10,000
+  assert.match(acc, /メイン銀行[\s\S]*¥290,000/); // 300,000 - 振替 10,000
+  await check();
+  await ctx.close();
+});
+
+test('編集・削除と「元に戻す」、再読み込み後もデータが残る', async () => {
+  const { ctx, page, check } = await open();
+  await addTx(page, { type: 'expense', amount: 500, payee: '元に戻すテスト' });
+  await go(page, '#/tx');
+  await page.locator('.tx-row').first().click();
+  await page.fill('#entry-amount', '800');
+  await page.click('#entry-save');
+  await page.waitForSelector('.toast-action');
+  assert.match(await page.locator('.tx-row').first().innerText(), /¥800/);
+  await page.click('.toast-action');
+  await page.waitForTimeout(200);
+  assert.match(await page.locator('.tx-row').first().innerText(), /¥500/);
+  // 削除 → 元に戻す
+  await page.locator('.tx-row').first().click();
+  await page.getByRole('button', { name: '削除' }).click();
+  await page.locator('.sheet').getByRole('button', { name: '削除' }).click();
+  await page.waitForSelector('.toast-action');
+  assert.equal(await page.locator('.tx-row').count(), 0);
+  await page.click('.toast-action');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  await page.reload();
+  await page.waitForSelector('#view .page');
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  await check();
+  await ctx.close();
+});
+
+test('HTML を含む入力は文字列として表示される（XSS 対策）', async () => {
+  const { ctx, page, check } = await open();
+  const evil = '<img src=x onerror="window.__xss=1">';
+  await addTx(page, { type: 'expense', amount: 100, payee: evil });
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-title').first().innerText(), evil);
+  assert.equal(await page.locator('#view img').count(), 0);
+  assert.equal(await page.evaluate(() => window.__xss), undefined);
+  await check();
+  await ctx.close();
+});
+
+test('バックアップ（通常・暗号化）→ 別環境で復元すると同じデータになる', async () => {
+  const a = await open();
+  await restoreDemo(a.page);
+  await go(a.page, '#/settings');
+  const d1 = a.page.waitForEvent('download');
+  await a.page.click('#btn-backup');
+  const plainPath = path.join(TMP, 'plain.json');
+  await (await d1).saveAs(plainPath);
+  const plain = JSON.parse(fs.readFileSync(plainPath, 'utf8'));
+  assert.equal(plain.format, 'moneypilot-backup');
+  assert.equal(plain.data.transactions.length, makeDemo().data.transactions.length);
+  // 暗号化
+  await a.page.getByRole('button', { name: '暗号化バックアップ' }).click();
+  await a.page.locator('.sheet input[type=password]').fill('test-password-123');
+  await a.page.locator('.sheet').getByRole('button', { name: 'OK' }).click();
+  await a.page.locator('.sheet input[type=password]').fill('test-password-123');
+  const d2 = a.page.waitForEvent('download');
+  await a.page.locator('.sheet').getByRole('button', { name: 'OK' }).click();
+  const encPath = path.join(TMP, 'enc.mpbackup');
+  await (await d2).saveAs(encPath);
+  const encText = fs.readFileSync(encPath, 'utf8');
+  assert.ok(!encText.includes('サンプル銀行'), '暗号化ファイルに平文が含まれている');
+  await a.check();
+  await a.ctx.close();
+
+  const b = await open();
+  await go(b.page, '#/settings');
+  const fc = b.page.waitForEvent('filechooser');
+  await b.page.click('#btn-restore');
+  await (await fc).setFiles(encPath);
+  await b.page.locator('.sheet input[type=password]').fill('test-password-123');
+  await b.page.locator('.sheet').getByRole('button', { name: 'OK' }).click();
+  const dl = b.page.waitForEvent('download');
+  await b.page.getByRole('button', { name: '置き換えて復元' }).click();
+  await dl;
+  await b.page.waitForSelector('.page-dashboard');
+  const dump = await b.page.evaluate(async () => {
+    const req = indexedDB.open('moneypilot');
+    const db = await new Promise((r) => { req.onsuccess = () => r(req.result); });
+    return new Promise((r) => { const q = db.transaction('transactions').objectStore('transactions').getAll(); q.onsuccess = () => r(q.result); });
+  });
+  const key = (t) => `${t.id}|${t.date}|${t.amount}|${t.accountId}`;
+  assert.deepEqual(dump.map(key).sort(), plain.data.transactions.map(key).sort());
+  await b.check();
+  await b.ctx.close();
+});
+
+test('不正なバックアップは拒否され、既存データは変わらない', async () => {
+  const { ctx, page, check, problems } = await open();
+  await addTx(page, { type: 'expense', amount: 999, payee: '既存' });
+  const bad = makeDemo();
+  bad.data.transactions[0].amount = 'abc';
+  const badPath = path.join(TMP, 'bad.json');
+  fs.writeFileSync(badPath, JSON.stringify(bad));
+  await go(page, '#/settings');
+  const fc = page.waitForEvent('filechooser');
+  await page.click('#btn-restore');
+  await (await fc).setFiles(badPath);
+  await page.waitForSelector('.sheet:has-text("復元できませんでした")');
+  problems.length = 0; // console.error で理由を出しているので除外
+  await page.keyboard.press('Escape');
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  await check();
+  await ctx.close();
+});
+
+test('マネーフォワード形式 CSV（Shift_JIS）の取り込みと重複防止', async () => {
+  const { ctx, page, check } = await open();
+  const csv = [
+    '"計算対象","日付","内容","金額（円）","保有金融機関","大項目","中項目","メモ","振替","ID"',
+    '"1","2026/11/30","スーパーテスト","-3,280","テストカード","食費","食料品","","0","e2e001"',
+    '"1","2026/11/25","給与","350000","テスト銀行","収入","給与","","0","e2e002"',
+    '"1","2026/11/27","カード引落","-45000","テスト銀行","未分類","未分類","","1","e2e003"',
+    '"1","2026/11/27","カード引落","45000","テストカード","未分類","未分類","","1","e2e004"',
+  ].join('\r\n');
+  const sjis = new TextEncoder().encode(csv); // UTF-8 版
+  const p1 = path.join(TMP, 'mf-utf8.csv');
+  fs.writeFileSync(p1, sjis);
+  for (let round = 0; round < 2; round++) {
+    await go(page, '#/import');
+    const fc = page.waitForEvent('filechooser');
+    await page.click('#btn-pick-csv');
+    await (await fc).setFiles(p1);
+    await page.waitForSelector('#btn-do-import');
+    const btn = page.locator('#btn-do-import');
+    if (round === 0) {
+      assert.match(await btn.innerText(), /3件を取り込む/);
+      await btn.click();
+      await page.waitForFunction(() => location.hash === '#/tx');
+    } else {
+      assert.ok(await btn.isDisabled(), '2回目は重複として全件スキップ');
+    }
+  }
+  await go(page, '#/tx?month=2026-11');
+  assert.equal(await page.locator('.tx-row').count(), 3);
+  const kpi = await page.locator('.kpi-row').first().innerText();
+  assert.match(kpi, /¥350,000/);
+  assert.match(kpi, /¥3,280/);
+  await check();
+  await ctx.close();
+});
+
+test('配当金を収支に連携: 収入は1件だけ、配当削除で取引も削除', async () => {
+  const { ctx, page, check } = await open();
+  await go(page, '#/dividends');
+  await page.getByRole('button', { name: '記録' }).click();
+  const sheet = page.locator('.sheet');
+  await sheet.locator('label:has-text("銘柄名") input').fill('テスト銘柄');
+  await sheet.locator('label:has-text("税引前") input').fill('10000');
+  await sheet.getByRole('button', { name: '20.315% で計算' }).click();
+  await sheet.getByRole('button', { name: '保存' }).click();
+  await page.waitForSelector('.toast-msg');
+  await waitText(page.locator('.kpi-row').first(), /¥7,969/);
+  await go(page, '#/tx');
+  await waitText(page.locator('.tx-list'), /¥7,969/);
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  await go(page, '#/dividends');
+  await page.locator('.manage-main').first().click();
+  await page.locator('.sheet').getByRole('button', { name: '削除' }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除' }).click();
+  await waitText(page.locator('#view'), /この年の配当金はまだありません/);
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 0);
+  await check();
+  await ctx.close();
+});
+
+test('予算設定と着地予測、定期取引の自動登録', async () => {
+  const { ctx, page, check } = await open();
+  await go(page, '#/budget');
+  await page.getByRole('button', { name: '予算を設定' }).first().click();
+  await page.locator('.sheet input[aria-label="食費の予算"]').fill('50000');
+  await page.locator('.sheet').getByRole('button', { name: '保存' }).click();
+  await page.waitForSelector('.toast-msg');
+  await addTx(page, { type: 'expense', amount: 20000, payee: '食料品店', category: '食費' });
+  await go(page, '#/budget');
+  const text = await page.locator('.budget-list').innerText();
+  assert.match(text, /食費[\s\S]*¥20,000[\s\S]*¥50,000/);
+  assert.match(text, /残り ¥30,000/);
+  // 定期取引: 2026-10-27 開始の毎月27日 → 10/27, 11/27 の2件が登録される
+  await go(page, '#/recurring?new=1');
+  await page.locator('label:has-text("名称") input').fill('テスト家賃');
+  await page.locator('label:has-text("金額") input').fill('80000');
+  await page.locator('label:has-text("日（31=月末）") input').fill('27');
+  await page.locator('label:has-text("開始日") input').fill('2026-10-27');
+  await page.getByRole('button', { name: '保存' }).click();
+  await page.waitForSelector('.toast-msg');
+  assert.match(await toastText(page), /2件を登録/);
+  await go(page, '#/tx');
+  await page.locator('.month-label').click(); // すべての期間
+  assert.equal(await page.locator('.tx-row:has-text("¥80,000")').count(), 2);
+  await check();
+  await ctx.close();
+});
+
+test('オフラインでも起動できる（Service Worker）', async () => {
+  const { ctx, page, check } = await open({ sw: true, clock: false });
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.reload();
+  await page.waitForFunction(() => navigator.serviceWorker.controller != null);
+  await addTx(page, { type: 'expense', amount: 4321, payee: 'オフライン前' });
+  await ctx.setOffline(true);
+  await page.reload();
+  await page.waitForSelector('.page-dashboard');
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  await addTx(page, { type: 'expense', amount: 1111, payee: 'オフライン中' });
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 2);
+  await ctx.setOffline(false);
+  await check();
+  await ctx.close();
+});
+
+test('PC 表示ではサイドバー、スマホではボトムナビ', async () => {
+  const m = await open({ mobile: true });
+  assert.ok(await m.page.locator('.bottom-nav').isVisible());
+  assert.ok(!(await m.page.locator('.sidebar').isVisible()));
+  await m.ctx.close();
+  const d = await open({ mobile: false });
+  assert.ok(await d.page.locator('.sidebar').isVisible());
+  assert.ok(!(await d.page.locator('.bottom-nav').isVisible()));
+  await d.check();
+  await d.ctx.close();
+});

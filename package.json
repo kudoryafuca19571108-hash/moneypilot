@@ -1,0 +1,15 @@
+{
+  "name": "moneypilot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MoneyPilot – お金の流れを、未来への航路に。ローカルファーストの家計・資産管理 PWA",
+  "type": "module",
+  "scripts": {
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "check": "node tools/check.mjs",
+    "serve": "node tools/serve.mjs"
+  },
+  "license": "UNLICENSED"
+}

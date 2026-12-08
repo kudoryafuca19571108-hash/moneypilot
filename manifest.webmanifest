@@ -1,0 +1,24 @@
+{
+  "name": "MoneyPilot",
+  "short_name": "MoneyPilot",
+  "description": "お金の流れを、未来への航路に。ローカルファーストの家計・資産管理アプリ",
+  "lang": "ja",
+  "id": "./",
+  "start_url": "./#/home",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#142C40",
+  "theme_color": "#142C40",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "支出を入力", "url": "./#/entry?type=expense", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "収支一覧", "url": "./#/tx", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

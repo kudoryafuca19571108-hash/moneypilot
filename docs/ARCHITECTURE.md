@@ -1,0 +1,104 @@
+# MoneyPilot 設計資料（アーキテクチャ・データモデル）
+
+## 1. 全体構成
+
+```
+┌──────────── ブラウザ（端末内で完結）────────────┐
+│ views/*  画面（DOM 生成のみ。計算は core に委譲）   │
+│   │                                                │
+│ services.js  操作（保存・連携・バックアップ）       │
+│   │                                                │
+│ core/store.js  メモリキャッシュ + commit/undo       │──▶ IndexedDB "moneypilot"
+│ core/*.js  計算（純粋関数。Node で単体テスト）      │
+└────────────────────────────────────────────────┘
+sw.js: アプリ本体の静的ファイルのみキャッシュ（家計データは扱わない）
+```
+
+- ビルド不要の ES Modules。外部ライブラリなし。
+- 起動時に全データをメモリへ読み込み、画面はメモリから計算して描画する（家計規模 = 数万件程度を想定）。
+- 変更は `store.commit(ops)`: 検証 → IndexedDB に 1 トランザクションで保存 → 成功後にメモリ反映 → 画面再描画。逆操作を記録し「元に戻す」に使う。
+- ルーティングは `location.hash`（`#/tx?month=2026-12` 形式）。GitHub Pages のサブパスでもそのまま動く。
+
+## 2. データモデル
+
+すべてのレコードは `id`（文字列）、`createdAt`・`updatedAt`（ISO 文字列）を持つ。金額は**円の整数**、日付は `YYYY-MM-DD`。
+
+### accounts（口座）
+
+| フィールド | 型 | 説明 |
+|---|---|---|
+| name | string | 口座名 |
+| type | string | cash / bank / emoney / securities / stock_jp / stock_foreign / fund / points / other_asset / credit_card / mortgage / auto_loan / other_loan |
+| institution | string | 金融機関名 |
+| openingBalance | int | 開始残高（**符号付き**: 資産は正、負債は負） |
+| openingDate | date | 開始日（この日以降の残高に開始残高を含める） |
+| valuation | 'flow' \| 'snapshot' | 取引から計算 / 評価額を記録（UI 上の区別。どちらも評価額記録があれば優先） |
+| card | object \| null | カードのみ: closingDay, paymentDay, paymentMonthOffset, paymentAccountId |
+| includeInNetWorth | bool | 資産集計に含める |
+| archived, order, note | | 非表示・並び順・メモ |
+
+### categories（カテゴリ）
+
+| フィールド | 説明 |
+|---|---|
+| kind | 'income' \| 'expense' |
+| name | 名前 |
+| parentId | null = 大分類、ID = 小分類（2 階層） |
+| costType | 支出のみ 'fixed' \| 'variable'（大分類の値を小分類にも反映） |
+| order, archived | 並び順・非表示 |
+
+既定カテゴリはマネーフォワード ME に近い構成で、固定 ID（`cat_e_food` など）を持つ。
+
+### transactions（取引）
+
+| フィールド | 説明 |
+|---|---|
+| date | 日付 |
+| type | 'income' \| 'expense' \| 'transfer' |
+| amount | 整数円。収入・支出は 0 以外（負は返金などの取消）、振替は正 |
+| categoryId | 大分類または小分類の ID（振替は null） |
+| accountId | 支出: 支払元 / 収入: 入金先 / 振替: 振替元 |
+| toAccountId | 振替先（振替のみ） |
+| paymentMethod, payee, memo | 支払方法・店舗名/取引先・メモ |
+| excluded | 集計対象外（収支に含めないが残高には反映） |
+| tags | 文字列配列（将来の集計用） |
+| source | { kind: manual/template/recurring/csv/dividend/bonus/card-payment, ref } ref は重複防止キー（CSV の ID、定期取引の `<id>:<日付>`） |
+| recurringId | 生成元の定期取引 |
+| linkId | { kind: 'dividend'\|'bonus', id } 連携元。連携取引の金額等は連携元で編集 |
+
+### その他のストア
+
+| ストア | 主なフィールド |
+|---|---|
+| recurring | name, active, autoPost, frequency(monthly/yearly/weekly), interval, dayOfMonth(31=月末), month, startDate, endDate, nextDate, isSubscription, template{type, amount, categoryId, accountId, toAccountId, payee, memo, paymentMethod, excluded} |
+| templates | name, order, useCount, template{…} |
+| budgets | categoryId(大分類 ID または '*'=全体), period('month'\|'year'), key('default'\|'YYYY-MM'\|'YYYY'), amount |
+| valuations | accountId, date, value(符号付き。その日の終了時点の残高), note |
+| holdings | code, name, assetClass, accountId, shares, avgCost, price, priceDate, dividendPerShare |
+| dividends | holdingId, code, name, accountId, date, gross, tax, net, reinvest, txId(連携取引) |
+| bonuses | title, payDate, plannedGross, plannedNet, actualGross, actualNet, accountId, allocations[{key,label,planned,actual}], txId |
+| rules | pattern, match(contains/startsWith/equals), type, categoryId, priority |
+| attachments | 予約（Phase 4: レシート画像など） |
+| meta | schemaVersion, settings, createdAt, lastBackupAt |
+
+## 3. 計算ルール
+
+- **収支**: `excluded` でない収入・支出のみ。振替は数えない。
+- **口座残高（日付 D 時点）**: D 以前に評価額記録があれば「最新の評価額 + 評価日より後の取引の増減」、なければ「(D ≥ 開始日なら開始残高) + D 以前の取引の増減」。収入 +、支出 −、振替は元 −・先 +。
+- **純資産**: 資産集計に含める口座の残高合計。資産口座の残高が正なら総資産、負債口座の残高が負なら総負債。
+- **月別資産増減**: 純資産の増減 = 収支 + 「評価損益・その他」（評価額変動・集計対象外取引・残高修正）。
+- **予算の着地予測**: 固定費は実績 + 予定済み定期支出。変動費は 実績 + 残り日数 × (w × 今月の日次ペース + (1−w) × 予算（なければ過去3か月平均）/ 日数)、w = 経過日数 / 月の日数、さらに予定済み定期支出を加算。
+- **定期取引**: 月末を超える日は月末に丸める（31 日 → 2 月は 28/29 日）。`source.ref` で二重生成を防止。
+- **シミュレーション**: 月次複利。forecast.js の冒頭コメントに前提を記載。
+
+## 4. 拡張の考え方（Phase 4 以降）
+
+| 機能 | 拡張ポイント |
+|---|---|
+| AI 生成 JSON の取り込み | `importer.js` の NormRow 形式に変換すれば、プレビュー・重複判定・カテゴリ対応付け・commit を CSV と共有できる。`source.kind = 'ai-json'` |
+| レシート読み取り | `attachments` ストア（予約済み）に画像を保存し、取引から参照。OCR は端末内処理を前提に検討 |
+| 複数端末同期 | 全レコードが `id` と `updatedAt` を持つため、レコード単位のマージが可能。暗号化した差分を利用者が選ぶストレージに置く方式を想定 |
+| BonusAllocation 連携 | `bonuses.allocations` を key/label/planned/actual の配列で保持。相手の形式確認後に変換関数を追加 |
+| 月の開始日（給料日起点） | 期間計算は `dates.js` / `ledger.js` に集約しているので、期間関数を差し替えて対応 |
+
+データ形式の変更は `DATA_SCHEMA_VERSION` + `MIGRATIONS`、ストア追加は `DB_VERSION` + `upgrade()` で行い、既存データを保持する。
