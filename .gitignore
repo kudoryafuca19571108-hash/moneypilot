@@ -14,3 +14,13 @@ moneypilot-transactions-*.csv
 *.csv
 private/
 data/
+
+# Android 版のビルド成果物と署名鍵（鍵は絶対にリポジトリに入れない）
+build/
+dist/
+*.apk
+*.apk.sha256
+*.idsig
+*.keystore
+*.jks
+*.p12

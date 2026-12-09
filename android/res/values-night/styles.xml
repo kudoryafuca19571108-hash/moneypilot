@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="navy_dark">#0B1722</color>
+    <!-- ダークテーマ: WebView の prefers-color-scheme は dark になる（アプリの「システムに合わせる」用） -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/navy_dark</item>
+        <item name="android:colorPrimary">@color/navy_dark</item>
+        <item name="android:colorPrimaryDark">@color/navy_dark</item>
+        <item name="android:colorAccent">#52D5AC</item>
+        <item name="android:statusBarColor">@color/navy_dark</item>
+        <item name="android:navigationBarColor">@color/navy_dark</item>
+    </style>
+</resources>

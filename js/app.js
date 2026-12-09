@@ -5,7 +5,8 @@ import { APP_VERSION } from './version.js';
 import { app, runRecurring } from './services.js';
 import { h, mount, $ } from './ui/dom.js';
 import { icon, logo } from './ui/icons.js';
-import { toast, closeAllSheets } from './ui/components.js';
+import { toast, closeAllSheets, closeTopSheet } from './ui/components.js';
+import { isAndroidApp } from './platform.js';
 
 import dashboard from './views/dashboard.js';
 import transactions from './views/transactions.js';
@@ -109,7 +110,8 @@ function showBanner(content) {
 }
 
 function registerSW() {
-  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  // Android 版は画面一式を APK に同梱しており、更新は APK の入れ替えで行うため Service Worker を使わない
+  if (isAndroidApp || !('serviceWorker' in navigator) || location.protocol === 'file:') return;
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     const offer = (w) => showBanner(h('div', { class: 'banner banner-info', role: 'status' },
       h('span', null, '新しいバージョンがあります。データはそのまま引き継がれます。'),
@@ -145,6 +147,8 @@ async function boot() {
     pending = requestAnimationFrame(() => render({ keepScroll: true }));
   });
   window.addEventListener('hashchange', () => { closeAllSheets(); render(); });
+  // Android の戻るボタン: 開いているシートがあれば閉じる（MainActivity.onBackPressed から呼ばれる）
+  if (isAndroidApp) window.mpHandleBack = () => closeTopSheet();
   window.addEventListener('mp:db-versionchange', () => toast('別のタブでアプリが更新されました。再読み込みしてください。', { type: 'error' }));
   await runRecurring().catch((e) => console.error(e));
   render();

@@ -47,6 +47,14 @@ export function openSheet(title, body, { actions = [], wide = false, onClose } =
   return { close, panel };
 }
 
+/** 最前面のシートを閉じる。閉じたら true（Android の戻るボタン用） */
+export function closeTopSheet() {
+  const top = sheetStack.at(-1);
+  if (!top) return false;
+  top();
+  return true;
+}
+
 export function closeAllSheets() {
   while (sheetStack.length) sheetStack.at(-1)();
 }

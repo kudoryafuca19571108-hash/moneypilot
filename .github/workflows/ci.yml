@@ -25,3 +25,18 @@ jobs:
           npx playwright install --with-deps chromium
       - name: E2E テスト（実ブラウザ）
         run: npm run test:e2e
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: APK のビルド（使い捨ての鍵で署名）
+        run: node tools/build-android.mjs --debug-key
+      - name: 権限が 1 つもないことを確認
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/aapt2" dump permissions dist/MoneyPilot-*-debug.apk | tee perms.txt
+          if grep -q "uses-permission" perms.txt; then echo "権限が宣言されています"; exit 1; fi

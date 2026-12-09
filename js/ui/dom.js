@@ -1,6 +1,8 @@
 // DOM 生成ヘルパー。文字列は必ずテキストノードとして挿入するため、利用者が入力した内容が
 // HTML として解釈されることはない（XSS 対策）。innerHTML は使用しない。
 
+import { androidBridge } from '../platform.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function apply(el, attrs) {
@@ -59,9 +61,20 @@ export function mount(el, ...children) {
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-/** ファイルとしてダウンロードさせる（Blob URL。外部送信なし） */
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** ファイルとしてダウンロードさせる（Blob URL。外部送信なし）。Android 版は OS の保存画面で保存先を選ぶ */
 export function download(filename, content, type = 'application/json') {
   const blob = content instanceof Blob ? content : new Blob([content], { type });
+  if (androidBridge) {
+    blobToBase64(blob).then((b64) => androidBridge.saveFile(filename, type, b64)).catch((e) => console.error(e));
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: filename });
   document.body.append(a);

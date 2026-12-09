@@ -7,6 +7,7 @@ import { pickFile } from '../ui/dom.js';
 import { parseJsonFile, isEncrypted, decryptBackup, validateBackup, buildBackup, backupFileName } from '../core/backup.js';
 import { DASHBOARD_WIDGETS, STORES } from '../core/schema.js';
 import { APP_VERSION, APP_BUILD_DATE } from '../version.js';
+import { isAndroidApp } from '../platform.js';
 import { download } from '../ui/dom.js';
 
 const LABEL = Object.fromEntries(DASHBOARD_WIDGETS);
@@ -40,7 +41,9 @@ function render(params) {
   const bs = backupStatus();
   root.append(card('バックアップと復元', h('div', null,
     h('p', { class: ['small', bs.needed ? 'tone-warn' : 'muted'] }, bs.last ? `最終バックアップ: ${new Date(bs.last).toLocaleString('ja-JP')}（${bs.days}日前）` : 'まだバックアップしていません'),
-    h('p', { class: 'small muted' }, 'データはこの端末のブラウザ内（IndexedDB）にのみ保存されています。ブラウザのデータ削除・端末の故障・機種変更で失われるため、定期的にバックアップファイルを保存してください。別の端末へ移すときも、バックアップファイルを受け渡して復元します。'),
+    h('p', { class: 'small muted' }, isAndroidApp
+      ? 'データはこのアプリの中（端末内）にのみ保存されています。アプリのアンインストール・「ストレージを消去」・端末の故障・機種変更で失われるため、定期的にバックアップファイルを保存してください。ブラウザ版とはデータが別なので、移すときはバックアップファイルで復元します。'
+      : 'データはこの端末のブラウザ内（IndexedDB）にのみ保存されています。ブラウザのデータ削除・端末の故障・機種変更で失われるため、定期的にバックアップファイルを保存してください。別の端末へ移すときも、バックアップファイルを受け渡して復元します。'),
     h('div', { class: 'form-actions' },
       h('button', { type: 'button', class: 'btn btn-primary', id: 'btn-backup', onclick: () => exportBackup() }, icon('download', { size: 18 }), 'バックアップ（JSON）'),
       h('button', { type: 'button', class: 'btn', onclick: encryptedBackup }, icon('lock', { size: 18 }), '暗号化バックアップ'),
@@ -67,7 +70,7 @@ function render(params) {
       h('button', { type: 'button', class: 'btn btn-danger', onclick: wipe }, icon('trash', { size: 18 }), 'すべてのデータを削除')))));
 
   root.append(card('アプリ情報・セキュリティ', h('div', { class: 'small' },
-    h('p', null, h('strong', null, `MoneyPilot v${APP_VERSION}`), ` （${APP_BUILD_DATE}）`),
+    h('p', null, h('strong', null, `MoneyPilot v${APP_VERSION}`), ` （${APP_BUILD_DATE}${isAndroidApp ? '・Android 版' : ''}）`),
     h('ul', { class: 'bullet' },
       h('li', null, '入力したデータは外部に送信されません。アクセス解析・広告・トラッキングは使用していません。'),
       h('li', null, '外部 CDN・Web フォント・外部 API を使用せず、すべてのファイルをこのサイトから読み込みます（Content Security Policy で外部通信を禁止）。'),

@@ -14,6 +14,8 @@
 sw.js: アプリ本体の静的ファイルのみキャッシュ（家計データは扱わない）
 ```
 
+- Android 版（`android/`）: 同じ画面一式を APK の `assets/www` に同梱し、`MainActivity`（WebView）が `https://appassets.androidplatform.net/` として返す。インターネット権限なし。Web 側の差分は `js/platform.js` の判定による 3 点だけ（Service Worker を使わない・ファイル保存を OS の保存画面へ渡す・戻るボタンでシートを閉じる）。データ形式・保存処理は共通。
+
 - ビルド不要の ES Modules。外部ライブラリなし。
 - 起動時に全データをメモリへ読み込み、画面はメモリから計算して描画する（家計規模 = 数万件程度を想定）。
 - 変更は `store.commit(ops)`: 検証 → IndexedDB に 1 トランザクションで保存 → 成功後にメモリ反映 → 画面再描画。逆操作を記録し「元に戻す」に使う。

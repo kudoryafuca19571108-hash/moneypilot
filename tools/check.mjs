@@ -4,6 +4,7 @@
 //  - index.html に CSP があり、インラインスクリプト・インラインスタイルがない
 //  - Service Worker のキャッシュ対象とファイルが一致、バージョン表記が一致
 //  - 未使用の import がない
+//  - Android 版: 権限（INTERNET 等）を宣言せず、OS の自動バックアップと平文通信を無効にしている
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,17 @@ const ver = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/APP
 const cache = sw.match(/CACHE = 'moneypilot-v([^']+)'/)?.[1];
 const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').match(/バージョン[:：]\s*v?([\d.]+)/)?.[1];
 if (new Set([pkg, ver, cache, readme]).size !== 1) errors.push(`バージョン不一致: package.json=${pkg} version.js=${ver} sw.js=${cache} README=${readme}`);
+
+// Android 版（APK）: 端末の外へ通信できないこと
+const manifest = fs.readFileSync(path.join(ROOT, 'android/AndroidManifest.xml'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+if (/<uses-permission/.test(manifest)) errors.push('AndroidManifest.xml: 権限を宣言しています（INTERNET 等。README 5 章の手順で）');
+for (const [re, msg] of [[/android:allowBackup="false"/, 'allowBackup="false"'], [/android:usesCleartextTraffic="false"/, 'usesCleartextTraffic="false"'],
+  [/WebView\.MetricsOptOut" android:value="true"/, 'WebView.MetricsOptOut'], [/WebView\.EnableSafeBrowsing" android:value="false"/, 'EnableSafeBrowsing=false']]) {
+  if (!re.test(manifest)) errors.push(`AndroidManifest.xml: ${msg} がありません`);
+}
+const activity = fs.readFileSync(path.join(ROOT, 'android/src/app/moneypilot/MainActivity.java'), 'utf8');
+if ([...activity.matchAll(/https?:\/\/[\w.-]+/g)].some((m) => m[0] !== 'https://' && !m[0].endsWith('appassets.androidplatform.net'))) errors.push('MainActivity.java: 外部 URL');
+if (!/HOST = "appassets\.androidplatform\.net"/.test(activity)) errors.push('MainActivity.java: 配信ホストの定義がありません');
 
 // 未使用 import
 for (const f of [...appJs, ...walk(path.join(ROOT, 'tools')).filter((x) => x.endsWith('.mjs'))]) {

@@ -361,3 +361,64 @@ test('PC 表示ではサイドバー、スマホではボトムナビ', async ()
   await d.check();
   await d.ctx.close();
 });
+
+test('Android 版の条件（同梱の画面・Service Worker なし・保存は OS の保存画面）で動く', async () => {
+  // MainActivity.java と同じく https://appassets.androidplatform.net/ から同梱ファイルだけを返し、他のホストは遮断する
+  const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+  const HOST = 'appassets.androidplatform.net';
+  const MIME = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png' };
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'allow' });
+  const blocked = [];
+  const problems = [];
+  await ctx.route('**/*', (route) => {
+    const u = new URL(route.request().url());
+    if (u.hostname !== HOST) { blocked.push(u.href); return route.abort(); }
+    const p = u.pathname === '/' ? '/index.html' : u.pathname;
+    const top = p.split('/')[1];
+    const file = path.join(ROOT, p);
+    if (!['index.html', 'manifest.webmanifest', 'css', 'js', 'icons'].includes(top) || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ status: 200, contentType: MIME[p.split('.').pop()], body: fs.readFileSync(file) });
+  });
+  const page = await ctx.newPage();
+  await page.clock.setFixedTime(FIXED);
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  await page.addInitScript(() => {
+    window.__saved = [];
+    window.MoneyPilotAndroid = { saveFile: (name, mime, b64) => window.__saved.push({ name, mime, b64 }) };
+  });
+  await page.goto(`https://${HOST}/index.html#/home`);
+  await page.waitForSelector('.page-dashboard');
+
+  await addTx(page, { type: 'expense', amount: 2468, payee: 'アンドロイド<b>テスト</b>' });
+  await go(page, '#/settings');
+  await waitText(page.locator('.page'), /Android 版/);
+  await page.click('#btn-backup');
+  await page.waitForFunction(() => window.__saved.length === 1);
+  const saved = await page.evaluate(() => {
+    const s = window.__saved[0];
+    const bytes = Uint8Array.from(atob(s.b64), (c) => c.charCodeAt(0));
+    return { name: s.name, mime: s.mime, text: new TextDecoder().decode(bytes) };
+  });
+  assert.match(saved.name, /^moneypilot-backup-.*\.json$/);
+  assert.equal(saved.mime, 'application/json');
+  const backup = JSON.parse(saved.text);
+  assert.equal(backup.data.transactions.length, 1);
+  assert.equal(backup.data.transactions[0].payee, 'アンドロイド<b>テスト</b>'); // 日本語・記号が UTF-8 のまま保存される
+
+  await page.getByRole('button', { name: '取引を CSV で出力' }).click();
+  await page.waitForFunction(() => window.__saved.length === 2);
+  assert.equal(await page.evaluate(() => window.__saved[1].mime), 'text/csv');
+
+  // 戻るボタン: シートが開いていれば閉じて true、なければ false
+  await page.getByRole('button', { name: '暗号化バックアップ' }).click();
+  await page.waitForSelector('.overlay');
+  assert.equal(await page.evaluate(() => window.mpHandleBack()), true);
+  assert.equal(await page.locator('.overlay').count(), 0);
+  assert.equal(await page.evaluate(() => window.mpHandleBack()), false);
+
+  assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), 0, 'Service Worker を登録しない');
+  assert.deepEqual(blocked, [], `アプリ外への通信: ${blocked.join(', ')}`);
+  assert.deepEqual(problems, [], problems.join('\n'));
+  await ctx.close();
+});

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MoneyPilot Android 版。画面（index.html・js・css）はすべて APK 内の assets から読み込む。
+  INTERNET 権限を宣言しないため、アプリは端末の外へ通信できない（tools/check.mjs が検査する）。
+  versionCode / versionName は tools/build-android.mjs が package.json から設定する。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.moneypilot">
+
+    <application
+        android:label="MoneyPilot"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:usesCleartextTraffic="false"
+        android:supportsRtl="false">
+
+        <!-- WebView の利用状況送信とセーフブラウジング（URL 照会）を無効化 -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
