@@ -9,6 +9,7 @@ import { DASHBOARD_WIDGETS, STORES } from '../core/schema.js';
 import { APP_VERSION, APP_BUILD_DATE } from '../version.js';
 import { isAndroidApp } from '../platform.js';
 import { download } from '../ui/dom.js';
+import { normalizeStartDay, setPeriodStartDay, periodRangeJa } from '../core/dates.js';
 
 const LABEL = Object.fromEntries(DASHBOARD_WIDGETS);
 const STORE_LABEL = { accounts: '口座', categories: 'カテゴリ', transactions: '取引', recurring: '定期取引', templates: 'テンプレート', budgets: '予算', valuations: '評価額', holdings: '保有銘柄', dividends: '配当金', bonuses: 'ボーナス', rules: '分類ルール', attachments: '添付' };
@@ -36,6 +37,25 @@ function render(params) {
   const defAcc = select([{ value: '', label: '（前回使った口座）' }, ...accountOptions()], s.defaultAccountId ?? '', { onchange: async () => { await app.store.updateSettings({ defaultAccountId: defAcc.value || null }); toast('保存しました'); } });
   const remind = select([7, 14, 30, 60, 90].map((d) => ({ value: String(d), label: `${d}日` })), String(s.backupRemindDays ?? 30), { onchange: async () => { await app.store.updateSettings({ backupRemindDays: Number(remind.value) }); } });
   root.append(card('入力・通知', h('div', null, field('入力時の既定の口座', defAcc, { hint: '未設定の場合は種別ごとに前回使った口座' }), field('バックアップを促すまでの日数', remind))));
+
+  // 集計期間（月の開始日）
+  const startDay = normalizeStartDay(s.monthStartDay);
+  const periodHint = h('p', { class: 'small muted', id: 'period-example' });
+  const showExample = (d) => periodHint.replaceChildren(d === 1
+    ? '1日〜月末を1か月として集計します。'
+    : `例: ${periodRangeJa('2026-12', d)} を「12月」として集計します。開始日が土日祝でも前後にずらしません。`);
+  const startSel = select(Array.from({ length: 28 }, (_, i) => ({ value: String(i + 1), label: i ? `毎月${i + 1}日から` : '毎月1日から（暦どおり）' })), String(startDay), { id: 'month-start-day', onchange: async () => {
+    const d = normalizeStartDay(startSel.value);
+    setPeriodStartDay(d);
+    showExample(d);
+    await app.store.updateSettings({ monthStartDay: d });
+    toast('集計期間を変更しました');
+  } });
+  showExample(startDay);
+  root.append(card('集計期間', h('div', null,
+    field('月の開始日', startSel),
+    periodHint,
+    h('p', { class: 'small muted' }, '収支・予算・レポート・取引一覧・資産推移の「月」に使います。給与明細の対象月・カードの締め日・配当の年間集計は暦どおりです。'))));
 
   // バックアップ
   const bs = backupStatus();

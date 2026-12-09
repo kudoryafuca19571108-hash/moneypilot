@@ -1,7 +1,7 @@
 // 予算。budgets レコード: { categoryId: 大分類ID | '*'(全体), period: 'month'|'year', key: 'default'|'YYYY-MM'|'YYYY', amount }
 // 月の予算 = その月の個別設定 > 既定（毎月）。年間予算 = 年の設定 > 12 か月分の月予算の合計。
 
-import { ymOf, parts, daysInMonth, addMonths, makeYm, ymRange } from './dates.js';
+import { addMonths, makeYm, ymRange, periodOf, periodStart, periodEnd, periodDays, diffDays } from './dates.js';
 import { categoryIndex, isCounted } from './ledger.js';
 import { occurrencesInMonth } from './recurring.js';
 
@@ -47,16 +47,15 @@ function expenseByMajor(txs, idx) {
  */
 export function monthlyBudgetReport({ ym, today, txs, categories, budgets, recurring }) {
   const idx = categoryIndex(categories);
-  const byYm = (y) => txs.filter((t) => ymOf(t.date) === y);
+  const byYm = (y) => txs.filter((t) => periodOf(t.date) === y);
   const cur = expenseByMajor(byYm(ym), idx);
   const prev = expenseByMajor(byYm(addMonths(ym, -1)), idx);
   const prevYear = expenseByMajor(byYm(addMonths(ym, -12)), idx);
   const hist = [1, 2, 3].map((k) => expenseByMajor(byYm(addMonths(ym, -k)), idx));
 
-  const todayYm = ymOf(today);
-  const { y, m } = (() => { const [a, b] = ym.split('-').map(Number); return { y: a, m: b }; })();
-  const dim = daysInMonth(y, m);
-  const elapsed = ym < todayYm ? dim : ym > todayYm ? 0 : parts(today).d;
+  const todayYm = periodOf(today);
+  const dim = periodDays(ym);
+  const elapsed = ym < todayYm ? dim : ym > todayYm ? 0 : diffDays(periodStart(ym), today) + 1;
   const remaining = dim - elapsed;
 
   // 予定済み定期支出（大分類別）
@@ -117,14 +116,13 @@ export function monthlyBudgetReport({ ym, today, txs, categories, budgets, recur
 /** 年間予算の進捗（大分類別 + 全体）。 */
 export function yearlyBudgetReport({ year, today, txs, categories, budgets }) {
   const idx = categoryIndex(categories);
-  const ytx = txs.filter((t) => t.date.startsWith(`${year}-`));
+  // 年 = その年の 1〜12 月の集計月（開始日ありなら前年 12 月の開始日〜当年 12 月の開始日前日）
+  const ytx = txs.filter((t) => periodOf(t.date).startsWith(`${year}-`));
   const actual = expenseByMajor(ytx, idx);
-  const ty = Number(today.slice(0, 4));
+  const ty = Number(periodOf(today).slice(0, 4));
   const elapsedRatio = year < ty ? 1 : year > ty ? 0 : (() => {
-    const start = Date.UTC(year, 0, 1);
-    const p = parts(today);
-    const end = Date.UTC(year + 1, 0, 1);
-    return (Date.UTC(p.y, p.m - 1, p.d) - start + 86400000) / (end - start);
+    const start = periodStart(makeYm(year, 1));
+    return (diffDays(start, today) + 1) / (diffDays(start, periodEnd(makeYm(year, 12))) + 1);
   })();
   const majors = categories.filter((c) => c.kind === 'expense' && !c.parentId && !c.archived).sort((a, b) => a.order - b.order);
   const rows = majors.map((c) => {

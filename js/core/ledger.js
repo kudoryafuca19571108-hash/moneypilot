@@ -7,7 +7,7 @@
 //  - 評価額（valuations）: その日の終了時点の残高として扱い、それ以前の取引による残高計算を上書きする。
 //    以後の残高 = 評価額 + 評価日より後の取引。評価額の変動は収入・支出ではない。
 
-import { ymOf, monthEnd, addMonths, ymRange } from './dates.js';
+import { periodOf, periodEnd, addMonths, ymRange } from './dates.js';
 import { ACCOUNT_TYPES } from './schema.js';
 
 export const isCounted = (t) => !t.excluded && t.type !== 'transfer';
@@ -47,15 +47,15 @@ export function summarize(txs) {
 }
 
 export function monthSummary(txs, ym) {
-  return summarize(txs.filter((t) => ymOf(t.date) === ym));
+  return summarize(txs.filter((t) => periodOf(t.date) === ym));
 }
 
-/** 年月ごとの収入・支出 Map<ym, {income, expense, balance, savingsRate}> */
+/** 集計月ごとの収入・支出 Map<ym, {income, expense, balance, savingsRate}> */
 export function byMonth(txs, months) {
   const set = new Set(months);
   const buckets = new Map(months.map((m) => [m, []]));
   for (const t of txs) {
-    const ym = ymOf(t.date);
+    const ym = periodOf(t.date);
     if (set.has(ym)) buckets.get(ym).push(t);
   }
   return new Map(months.map((m) => [m, summarize(buckets.get(m))]));
@@ -200,12 +200,12 @@ export function netWorthAt(accounts, txs, valuations, date) {
   return netWorthFrom(accounts, (id) => calc.balanceAt(id, date));
 }
 
-/** 月末ごとの純資産推移 [{ym, date, assets, liabilities, net, groups}] */
+/** 集計月の末日ごとの純資産推移 [{ym, date, assets, liabilities, net, groups}] */
 export function netWorthSeries(accounts, txs, valuations, months, todayDate) {
   const calc = makeBalanceCalculator(accounts, txs, valuations);
   return months.map((ym) => {
-    let date = monthEnd(ym);
-    if (todayDate && date > todayDate && ymOf(todayDate) === ym) date = todayDate;
+    let date = periodEnd(ym);
+    if (todayDate && date > todayDate && periodOf(todayDate) === ym) date = todayDate;
     return { ym, date, ...netWorthFrom(accounts, (id) => calc.balanceAt(id, date)) };
   });
 }

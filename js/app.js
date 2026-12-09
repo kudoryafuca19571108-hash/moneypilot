@@ -7,6 +7,7 @@ import { h, mount, $ } from './ui/dom.js';
 import { icon, logo } from './ui/icons.js';
 import { toast, closeAllSheets, closeTopSheet } from './ui/components.js';
 import { isAndroidApp } from './platform.js';
+import { setPeriodStartDay } from './core/dates.js';
 
 import dashboard from './views/dashboard.js';
 import transactions from './views/transactions.js';
@@ -139,10 +140,12 @@ async function boot() {
     return;
   }
   applyTheme();
+  setPeriodStartDay(app.store.settings.monthStartDay);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   let pending = null;
   app.store.on((info) => {
     if (info.reset) applyTheme();
+    setPeriodStartDay(app.store.settings.monthStartDay); // 復元・取り消しで設定が変わった場合も追従
     if (current.view?.live === false && !info.reset) return; // 入力中の画面は再描画しない
     cancelAnimationFrame(pending);
     pending = requestAnimationFrame(() => render({ keepScroll: true }));

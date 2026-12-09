@@ -1,7 +1,7 @@
 // 定期取引。nextDate（次回予定日）を持ち、今日までに到来した分を取引として生成する。
 // 生成した取引には source.ref = '<定期ID>:<日付>' を付け、二重生成を防止する。
 
-import { parts, clampDate, addMonths, ymOf, ymParts, addDays, makeYm } from './dates.js';
+import { parts, clampDate, addMonths, ymParts, addDays, makeYm, periodOf } from './dates.js';
 import { newId } from './ids.js';
 
 /** rec の nextDate の次の予定日 */
@@ -82,14 +82,14 @@ export function generateDue(recurrings, existingTxs, today, { maxPerRec = 400 } 
   return { ops, count };
 }
 
-/** 年月 ym 内の予定日（from より後のもの）。予算の着地予測・予定一覧に使用。 */
+/** 集計月 ym 内の予定日（from より後のもの）。予算の着地予測・予定一覧に使用。 */
 export function occurrencesInMonth(rec, ym, afterDate = '') {
   const out = [];
   if (!rec.active) return out;
   let d = rec.nextDate;
   let guard = 0;
-  while (ymOf(d) < ym && guard++ < 1000) d = advance(rec, d);
-  while (ymOf(d) === ym && guard++ < 1000) {
+  while (periodOf(d) < ym && guard++ < 1000) d = advance(rec, d);
+  while (periodOf(d) === ym && guard++ < 1000) {
     if (d > afterDate && (!rec.endDate || d <= rec.endDate)) out.push(d);
     d = advance(rec, d);
   }

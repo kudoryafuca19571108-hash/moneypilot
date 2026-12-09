@@ -12,6 +12,7 @@ moneypilot-backup-*.json
 moneypilot-before-restore-*.json
 moneypilot-transactions-*.csv
 moneypilot-payslip-templates*.json
+dividend-calendar*.json
 *.pdf
 !tests/**/*.pdf
 *.csv

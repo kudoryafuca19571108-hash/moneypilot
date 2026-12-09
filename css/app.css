@@ -258,6 +258,7 @@ select.input { appearance: auto; }
 .month-switch { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .month-switch.inline { justify-content: flex-start; }
 .month-label { font-weight: 700; font-size: 16px; min-width: 120px; text-align: center; background: none; border: 0; cursor: pointer; padding: 6px; }
+.month-label .period-range { display: block; font-size: 11px; font-weight: 400; color: var(--text-2); line-height: 1.2; }
 .toolbar { display: flex; gap: 8px; }
 .search-box { flex: 1; display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 10px; padding: 0 10px; background: var(--surface); }
 .search-box .input { border: 0; box-shadow: none; padding-left: 0; background: transparent; }

@@ -4,7 +4,7 @@ import { icon, logo } from '../ui/icons.js';
 import { card, kpi, progress, amountEl, empty, badge } from '../ui/components.js';
 import { barChart, lineChart, donut } from '../ui/charts.js';
 import { app, txs, catIndex, accountName, backupStatus, currentYm } from '../services.js';
-import { addMonths, formatYmJa, formatDateJa, ymParts } from '../core/dates.js';
+import { addMonths, formatYmJa, formatPeriodJa, formatDateJa, ymParts, periodOf } from '../core/dates.js';
 import { monthSummary, byCategory, byMonth, netWorthSeries, netWorthAt, lastMonths, changeRate } from '../core/ledger.js';
 import { monthlyBudgetReport } from '../core/budget.js';
 import { formatYen, formatPct } from '../core/money.js';
@@ -33,7 +33,7 @@ function render() {
   const titles = months.map(formatYmJa);
 
   const widgets = {};
-  widgets.summary = () => card(`${formatYmJa(ym)}の収支`, h('div', { class: 'kpi-row kpi-4' },
+  widgets.summary = () => card(`${formatPeriodJa(ym)}の収支`, h('div', { class: 'kpi-row kpi-4' },
     kpi('収入', formatYen(cur.income), { tone: 'pos' }),
     kpi('支出', formatYen(cur.expense), { tone: 'neg' }),
     kpi('収支', formatYen(cur.balance, { sign: true }), { tone: cur.balance >= 0 ? 'pos' : 'neg' }),
@@ -85,7 +85,7 @@ function render() {
   };
 
   widgets.category = () => {
-    const items = byCategory(all.filter((t) => t.date.startsWith(ym)), store.list('categories'));
+    const items = byCategory(all.filter((t) => periodOf(t.date) === ym), store.list('categories'));
     return card(`カテゴリ別支出（${ymParts(ym).m}月）`, items.length ? donut({ items: items.map((x) => ({ name: x.name, value: x.amount, id: x.categoryId })), centerLabel: '支出合計', onSelect: (it) => app.navigate(`#/tx?month=${ym}&category=${it.id ?? ''}`) }) : empty('今月の支出はまだありません'));
   };
 

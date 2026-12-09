@@ -1,7 +1,7 @@
 // 画面から呼ぶ操作（保存・削除・連携・バックアップ等）。データの整合性に関わる処理はここに集約する。
 
 import { newId } from './core/ids.js';
-import { today as todayFn, ymOf, diffDays } from './core/dates.js';
+import { today as todayFn, periodOf, diffDays } from './core/dates.js';
 import { ACCOUNT_TYPES, ACCOUNT_GROUP_LABEL, CAT_DIVIDEND, CAT_BONUS, CAT_SALARY, TX_TYPE_LABEL } from './core/schema.js';
 import { PAYSLIP_KINDS, sumDeductions } from './core/payslip.js';
 import { generateDue } from './core/recurring.js';
@@ -275,6 +275,7 @@ export function backupStatus() {
   return { last, days, needed: hasData && (days == null || days >= remind) };
 }
 
+/** 今日が属する集計月（設定の「月の開始日」に従う） */
 export function currentYm() {
-  return ymOf(app.today());
+  return periodOf(app.today());
 }

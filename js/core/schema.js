@@ -67,6 +67,8 @@ export function defaultSettings() {
     payslipLabels: {}, // 給与明細 PDF の項目名 → 分類（deduction / payment / gross / deductionTotal / net / ignore）。読み取り時に学習
     payslipTemplates: [], // 給与明細の書式テンプレート（項目名が画像の PDF 用。欄の位置 → 分類・項目名）。js/core/payslip.js
     defaultAccountId: null,
+    dividendCalendarAccounts: {}, // 配当カレンダー取り込み時の「証券会社:口座区分」→ 口座 ID。js/core/divcal.js
+    monthStartDay: 1, // 集計月の開始日（1〜28）。25 → 11/25〜12/24 を 12 月として集計。js/core/dates.js
     recentMonths: 12,
     forecast: defaultForecast(),
   };
@@ -238,6 +240,8 @@ export function validateRecord(store, r) {
       req(isStr(r.name, 80), '銘柄名が不正');
       req(isOptStr(r.code, 20), '証券コードが不正');
       req(isNum(r.shares) && isNum(r.price ?? 0) && isNum(r.avgCost ?? 0), '数量・価格が不正');
+      req(r.taxType == null || r.taxType === 'nisa' || r.taxType === 'taxable', '口座区分が不正');
+      req(isOptStr(r.extKey, 120), '取り込み元の識別子が不正');
       break;
     case 'dividends':
       req(isValidDate(r.date), '入金日が不正');

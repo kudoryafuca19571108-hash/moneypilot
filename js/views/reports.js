@@ -7,20 +7,20 @@ import { app, txs, catIndex, currentYm } from '../services.js';
 import { byMonth, byCategory, fixedVariable, byPaymentMethod, summarize, netWorthSeries, lastMonths, changeRate } from '../core/ledger.js';
 import { monthlyEquivalent } from '../core/recurring.js';
 import { formatYen, formatPct, formatYenShort } from '../core/money.js';
-import { ymRange, makeYm, ymParts, formatYmJa, addMonths, ymOf } from '../core/dates.js';
+import { ymRange, makeYm, ymParts, formatYmJa, addMonths, periodOf } from '../core/dates.js';
 
 const st = { range: 'year', year: null, catId: '', show: { income: true, expense: true, balance: true } };
 
 function render() {
   const store = app.store;
   const today = app.today();
-  st.year ??= Number(today.slice(0, 4));
+  st.year ??= Number(currentYm().slice(0, 4));
   const months = st.range === 'year' ? ymRange(makeYm(st.year, 1), makeYm(st.year, 12)) : lastMonths(currentYm(), 12);
   const prevMonths = months.map((m) => addMonths(m, -12));
   const all = txs();
   const cats = store.list('categories');
-  const inRange = all.filter((t) => months.includes(ymOf(t.date)));
-  const inPrev = all.filter((t) => prevMonths.includes(ymOf(t.date)));
+  const inRange = all.filter((t) => months.includes(periodOf(t.date)));
+  const inPrev = all.filter((t) => prevMonths.includes(periodOf(t.date)));
   const sum = summarize(inRange);
   const psum = summarize(inPrev);
   const bm = byMonth(all, months);
@@ -57,7 +57,7 @@ function render() {
   if (st.show.expense) series.push({ name: '支出', cls: 's-expense', values: months.map((m) => bm.get(m).expense) });
   root.append(card('月別収入・支出', h('div', null, showToggles, barChart({ labels, titles, series, line: st.show.balance ? { name: '収支', cls: 's-balance', values: months.map((m) => bm.get(m).balance) } : null }))));
 
-  const fv = months.map((m) => fixedVariable(all.filter((t) => ymOf(t.date) === m), cats));
+  const fv = months.map((m) => fixedVariable(all.filter((t) => periodOf(t.date) === m), cats));
   root.append(h('div', { class: 'grid-2' },
     card('固定費・変動費の推移', barChart({ labels, titles, stacked: true, series: [{ name: '固定費', cls: 's-fixed', values: fv.map((x) => x.fixed) }, { name: '変動費', cls: 's-variable', values: fv.map((x) => x.variable) }] })),
     card('貯蓄率の推移', lineChart({ labels, titles, fmt: (v) => `${Math.round(v)}%`, tipFmt: (v) => `${v.toFixed(1)}%`, series: [
@@ -83,7 +83,7 @@ function render() {
   const majors = cats.filter((c) => c.kind === 'expense' && !c.parentId).sort((a, b) => a.order - b.order);
   const catSel = select([{ value: '', label: 'カテゴリを選択' }, ...majors.map((c) => ({ value: c.id, label: c.name }))], st.catId, { onchange: () => { st.catId = catSel.value; root.replaceWith(render()); } });
   const idx = catIndex();
-  const catSeries = st.catId ? months.map((m) => all.filter((t) => ymOf(t.date) === m && t.type === 'expense' && !t.excluded && idx.majorOf(t.categoryId)?.id === st.catId).reduce((s, t) => s + t.amount, 0)) : null;
+  const catSeries = st.catId ? months.map((m) => all.filter((t) => periodOf(t.date) === m && t.type === 'expense' && !t.excluded && idx.majorOf(t.categoryId)?.id === st.catId).reduce((s, t) => s + t.amount, 0)) : null;
   root.append(card('カテゴリ別の推移', h('div', null, field('カテゴリ', catSel), catSeries ? barChart({ labels, titles, series: [{ name: idx.byId.get(st.catId)?.name ?? '', cls: 's-expense', values: catSeries }] }) : null)));
 
   // 年間収支一覧

@@ -7,7 +7,7 @@ import { app, txs } from '../services.js';
 import { simulateAll } from '../core/forecast.js';
 import { netWorthAt, byMonth, lastMonths } from '../core/ledger.js';
 import { formatYen, formatYenShort } from '../core/money.js';
-import { addMonths, ymOf } from '../core/dates.js';
+import { addMonths, periodOf } from '../core/dates.js';
 import { defaultForecast } from '../core/schema.js';
 
 const st = { scenario: 'standard' };
@@ -74,7 +74,7 @@ function render() {
     toast('再計算しました');
   };
   const fillFromActual = () => {
-    const end = addMonths(ymOf(app.today()), -1);
+    const end = addMonths(periodOf(app.today()), -1);
     const months = lastMonths(end, 12);
     const bm = byMonth(txs(), months);
     const inc = months.reduce((s, m) => s + bm.get(m).income, 0);

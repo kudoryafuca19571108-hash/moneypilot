@@ -86,6 +86,64 @@ export function monthEnd(ym) {
   return fmtDate(y, m, daysInMonth(y, m));
 }
 
+// ---- 集計期間（月の開始日） ----
+// 家計の集計（収支・予算・レポート・取引一覧・純資産推移）は「集計月」単位で行う。
+// 開始日 s = 1 なら暦月。s > 1 なら「前月 s 日〜当月 s-1 日」を当月とする（例: s=25 → 11/25〜12/24 が 12 月）。
+// 土日祝でも開始日は前後にずらさない。給与明細の対象月・カードの締め日・配当の年集計は暦のまま（ymOf を使う）。
+let periodStartDay = 1;
+
+/** 開始日として有効な値（1〜28 の整数）に丸める。29〜31 日は存在しない月があるため受け付けない。 */
+export function normalizeStartDay(n) {
+  const v = Number(n);
+  return Number.isInteger(v) && v >= 1 && v <= 28 ? v : 1;
+}
+
+export function setPeriodStartDay(n) {
+  periodStartDay = normalizeStartDay(n);
+}
+
+export function getPeriodStartDay() {
+  return periodStartDay;
+}
+
+/** 日付が属する集計月 'YYYY-MM' */
+export function periodOf(date, s = periodStartDay) {
+  const ym = date.slice(0, 7);
+  return s > 1 && Number(date.slice(8, 10)) >= s ? addMonths(ym, 1) : ym;
+}
+
+/** 集計月の初日 */
+export function periodStart(ym, s = periodStartDay) {
+  if (s <= 1) return monthStart(ym);
+  const { y, m } = ymParts(addMonths(ym, -1));
+  return fmtDate(y, m, s);
+}
+
+/** 集計月の最終日 */
+export function periodEnd(ym, s = periodStartDay) {
+  if (s <= 1) return monthEnd(ym);
+  const { y, m } = ymParts(ym);
+  return fmtDate(y, m, s - 1);
+}
+
+/** 集計月の日数 */
+export function periodDays(ym, s = periodStartDay) {
+  return diffDays(periodStart(ym, s), periodEnd(ym, s)) + 1;
+}
+
+/** 「11/25〜12/24」。暦月なら空文字 */
+export function periodRangeJa(ym, s = periodStartDay) {
+  if (s <= 1) return '';
+  const a = parts(periodStart(ym, s));
+  const b = parts(periodEnd(ym, s));
+  return `${a.m}/${a.d}〜${b.m}/${b.d}`;
+}
+
+/** 集計期間の表示。暦月なら「2026年12月」、開始日ありなら「2026年12月（11/25〜12/24）」 */
+export function formatPeriodJa(ym, s = periodStartDay) {
+  return s <= 1 ? formatYmJa(ym) : `${formatYmJa(ym)}（${periodRangeJa(ym, s)}）`;
+}
+
 /** from〜to（両端含む）の年月リスト */
 export function ymRange(fromYm, toYm) {
   const out = [];

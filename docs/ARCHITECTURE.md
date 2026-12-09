@@ -76,21 +76,23 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 | templates | name, order, useCount, template{…} |
 | budgets | categoryId(大分類 ID または '*'=全体), period('month'\|'year'), key('default'\|'YYYY-MM'\|'YYYY'), amount |
 | valuations | accountId, date, value(符号付き。その日の終了時点の残高), note |
-| holdings | code, name, assetClass, accountId, shares, avgCost, price, priceDate, dividendPerShare |
+| holdings | code, name, assetClass, accountId, shares, avgCost, price, priceDate, dividendPerShare, taxType（'nisa' \| 'taxable' \| なし。v0.5.0）, extKey（取り込み元の識別子。配当カレンダーは `divcal:証券会社:区分:コード`。v0.5.0） |
 | dividends | holdingId, code, name, accountId, date, gross, tax, net, reinvest, txId(連携取引) |
 | bonuses | title, payDate, plannedGross, plannedNet, actualGross, actualNet, accountId, allocations[{key,label,planned,actual}], txId |
 | rules | pattern, match(contains/startsWith/equals), type, categoryId, priority |
 | attachments | 予約（Phase 4: レシート画像など） |
 | payslips | kind('salary'\|'bonus'), month('YYYY-MM' 明細の年月), payDate, gross(総支給額), payMemo(支給内訳のメモ), deductions[{name, amount}](控除。名前は明細の表記), net(差引支給額), accountId, txId(連携取引), txAdopted(既存取引を紐付けた場合 true。明細削除時は取引を残す), memo。v0.3.0（スキーマ 2・DB バージョン 2）で追加 |
-| meta | schemaVersion, settings（payslipLabels: 給与明細 PDF の項目名 → 分類の学習結果、payslipTemplates: 給与明細の書式テンプレート [{id, name, kind, cells:[{x0,y0,x1,y1(PDF 座標), cls, label}]}] を含む）, createdAt, lastBackupAt |
+| meta | schemaVersion, settings（payslipLabels: 給与明細 PDF の項目名 → 分類の学習結果、payslipTemplates: 給与明細の書式テンプレート [{id, name, kind, cells:[{x0,y0,x1,y1(PDF 座標), cls, label}]}]、monthStartDay: 集計月の開始日 1〜28、dividendCalendarAccounts: 配当カレンダーの「証券会社:区分」→ 口座 ID を含む）, createdAt, lastBackupAt |
 
 ## 3. 計算ルール
 
 - **収支**: `excluded` でない収入・支出のみ。振替は数えない。
+- **集計月**: 設定の開始日 s（1〜28）で決まる。s = 1 は暦月、s > 1 は「前月 s 日〜当月 s−1 日」を当月とする（土日祝の補正なし）。`dates.js` の `periodOf / periodStart / periodEnd` に集約し、収支・予算・レポート・取引一覧・純資産推移（集計月の末日時点）・定期取引の月内予定で使う。給与明細の対象月・カードの締め日・配当の年集計は `ymOf`（暦月）。
+- **配当カレンダー取り込み**: `divcal.js`。銘柄は `extKey` で対応付け、初回は同じ口座・コードの手入力銘柄にひも付け。現在値は変更しない。前回取り込んで今回無い銘柄は削除候補（利用者が選択）。
 - **口座残高（日付 D 時点）**: D 以前に評価額記録があれば「最新の評価額 + 評価日より後の取引の増減」、なければ「(D ≥ 開始日なら開始残高) + D 以前の取引の増減」。収入 +、支出 −、振替は元 −・先 +。
 - **純資産**: 資産集計に含める口座の残高合計。資産口座の残高が正なら総資産、負債口座の残高が負なら総負債。
 - **月別資産増減**: 純資産の増減 = 収支 + 「評価損益・その他」（評価額変動・集計対象外取引・残高修正）。
-- **予算の着地予測**: 固定費は実績 + 予定済み定期支出。変動費は 実績 + 残り日数 × (w × 今月の日次ペース + (1−w) × 予算（なければ過去3か月平均）/ 日数)、w = 経過日数 / 月の日数、さらに予定済み定期支出を加算。
+- **予算の着地予測**: 固定費は実績 + 予定済み定期支出。変動費は 実績 + 残り日数 × (w × 今月の日次ペース + (1−w) × 予算（なければ過去3か月平均）/ 日数)、w = 経過日数 / 集計月の日数、さらに予定済み定期支出を加算。
 - **定期取引**: 月末を超える日は月末に丸める（31 日 → 2 月は 28/29 日）。`source.ref` で二重生成を防止。
 - **シミュレーション**: 月次複利。forecast.js の冒頭コメントに前提を記載。
 
@@ -102,6 +104,5 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 | レシート読み取り | `attachments` ストア（予約済み）に画像を保存し、取引から参照。OCR は端末内処理を前提に検討 |
 | 複数端末同期 | 全レコードが `id` と `updatedAt` を持つため、レコード単位のマージが可能。暗号化した差分を利用者が選ぶストレージに置く方式を想定 |
 | BonusAllocation 連携 | `bonuses.allocations` を key/label/planned/actual の配列で保持。相手の形式確認後に変換関数を追加 |
-| 月の開始日（給料日起点） | 期間計算は `dates.js` / `ledger.js` に集約しているので、期間関数を差し替えて対応 |
 
 データ形式の変更は `DATA_SCHEMA_VERSION` + `MIGRATIONS`、ストア追加は `DB_VERSION` + `upgrade()` で行い、既存データを保持する。

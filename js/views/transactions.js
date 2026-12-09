@@ -3,7 +3,7 @@ import { h, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { pageHeader, amountEl, empty, select, field, openSheet, confirmDialog, toast, kpi, iconButton, badge } from '../ui/components.js';
 import { app, txs, catIndex, accountName, accountOptions, categoryOptions, deleteTransactions, exportTransactionsCsv, undoAction, currentYm } from '../services.js';
-import { addMonths, formatYmJa, formatDateJa, ymOf, isValidYm } from '../core/dates.js';
+import { addMonths, formatYmJa, formatDateJa, periodOf, periodRangeJa, isValidYm } from '../core/dates.js';
 import { summarize } from '../core/ledger.js';
 import { formatYen } from '../core/money.js';
 import { normPayee } from '../core/suggest.js';
@@ -13,7 +13,7 @@ const state = { ym: null, q: '', type: '', accountId: '', categoryId: '', sort: 
 function filtered() {
   const idx = catIndex();
   const q = normPayee(state.q);
-  let list = txs().filter((t) => (state.all || ymOf(t.date) === state.ym));
+  let list = txs().filter((t) => (state.all || periodOf(t.date) === state.ym));
   if (state.type) list = list.filter((t) => t.type === state.type);
   if (state.accountId) list = list.filter((t) => t.accountId === state.accountId || t.toAccountId === state.accountId);
   if (state.categoryId) list = list.filter((t) => t.categoryId === state.categoryId || idx.majorOf(t.categoryId)?.id === state.categoryId);
@@ -48,7 +48,7 @@ function render(params) {
   // 月切替
   root.append(h('div', { class: 'month-switch' },
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': '前の月', disabled: state.all, onclick: () => { state.ym = addMonths(state.ym, -1); rerender(); } }, icon('left')),
-    h('button', { type: 'button', class: 'month-label', onclick: () => { state.all = !state.all; rerender(); } }, state.all ? 'すべての期間' : formatYmJa(state.ym)),
+    h('button', { type: 'button', class: 'month-label', onclick: () => { state.all = !state.all; rerender(); } }, state.all ? 'すべての期間' : [formatYmJa(state.ym), periodRangeJa(state.ym) ? h('small', { class: 'period-range' }, periodRangeJa(state.ym)) : null]),
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': '次の月', disabled: state.all, onclick: () => { state.ym = addMonths(state.ym, 1); rerender(); } }, icon('right'))));
 
   root.append(h('div', { class: 'kpi-row kpi-3' },

@@ -541,6 +541,105 @@ test('v0.2.0 以前のデータ（DB バージョン 1・スキーマ 1）を引
   await ctx.close();
 });
 
+test('月の開始日: 25日にすると 11/25〜12/24 を 12 月として集計し、表示にも期間が出る', async () => {
+  const { ctx, page, check } = await open();
+  await go(page, '#/settings');
+  await page.locator('#month-start-day').selectOption('25');
+  await page.waitForSelector('.toast-msg');
+  assert.match(await page.locator('#period-example').innerText(), /11\/25〜12\/24 を「12月」/);
+  // 11/24（前の月）・11/25・12/08（今日）を登録
+  for (const [date, amount] of [['2026-11-24', 1111], ['2026-11-25', 2222], ['2026-12-08', 3333]]) {
+    await go(page, '#/entry');
+    await page.fill('#entry-amount', String(amount));
+    await page.locator('input[type="date"]').first().fill(date);
+    await page.locator('input[type="date"]').first().dispatchEvent('change');
+    await page.locator('.cat-chip', { hasText: '食費' }).first().click();
+    await page.evaluate(() => document.getElementById('toast-root').replaceChildren());
+    await page.click('#entry-save');
+    await page.waitForSelector('.toast-msg');
+    await page.waitForFunction(() => !location.hash.startsWith('#/entry'));
+  }
+  await go(page, '#/tx');
+  assert.match(await page.locator('.month-label').innerText(), /2026年12月\s*11\/25〜12\/24/);
+  assert.equal(await page.locator('.tx-row').count(), 2);
+  await go(page, '#/home');
+  await waitText(page.locator('#view'), /2026年12月（11\/25〜12\/24）の収支[\s\S]*¥5,555/);
+  await go(page, '#/budget');
+  assert.match(await page.locator('.month-label').innerText(), /11\/25〜12\/24/);
+  // 再読み込み後も設定が残り、1日に戻すと暦月
+  await go(page, '#/home');
+  await page.reload();
+  await page.waitForSelector('.page-dashboard');
+  await waitText(page.locator('#view'), /11\/25〜12\/24/);
+  await go(page, '#/settings');
+  await page.locator('#month-start-day').selectOption('1');
+  await page.waitForSelector('.toast-msg');
+  await go(page, '#/home');
+  await waitText(page.locator('#view'), /2026年12月の収支[\s\S]*¥3,333/);
+  await check();
+  await ctx.close();
+});
+
+test('配当カレンダーの出力を読み込んで保有銘柄に反映（口座の対応・再取り込みで更新と削除・取り消し）', async () => {
+  const { ctx, page, check } = await open();
+  const H = (code, name, shares, averageCost, account, broker, payments) => ({ code, name, shares, averageCost, account, broker, status: 'forecast', payments, source: '', period: '' });
+  const file = (holdings) => JSON.stringify({ app: '配当カレンダー', format: 'dividend-calendar-backup', formatVersion: 1, storageKey: 'dividend-v1', exportedAt: '2026-12-09T04:28:00.000Z', holdings });
+  const f1 = path.join(TMP, 'dividend-calendar-1.json');
+  const f2 = path.join(TMP, 'dividend-calendar-2.json');
+  fs.writeFileSync(f1, file([
+    H('9901', 'テスト電機', 100, 1000, 'nisa', 'rakuten', [[3, 6, 20], [9, 12, 30]]),
+    H('9902', 'テスト商事', 200, 500, 'tax', 'rakuten', [[3, 6, 10]]),
+    H('9903', 'テスト食品', 10, 2000, 'tax', 'sbi', []),
+  ]));
+  fs.writeFileSync(f2, file([
+    H('9901', 'テスト電機', 150, 1100, 'nisa', 'rakuten', [[3, 6, 20], [9, 12, 30]]),
+    H('9902', 'テスト商事', 200, 500, 'tax', 'rakuten', [[3, 6, 10]]),
+  ]));
+  const importFile = async (f) => {
+    await go(page, '#/assets');
+    const fc = page.waitForEvent('filechooser');
+    await page.click('#btn-divcal-import');
+    await (await fc).setFiles(f);
+    await page.waitForSelector('#divcal-preview');
+  };
+  await importFile(f1);
+  const sheet = page.locator('.sheet');
+  assert.match(await sheet.innerText(), /楽天証券・NISA（1 銘柄）[\s\S]*楽天証券・課税口座（1 銘柄）[\s\S]*SBI証券・課税口座（1 銘柄）/);
+  assert.match(await page.locator('#divcal-summary').innerText(), /追加 3 件・更新 0 件/);
+  // 楽天の課税口座は NISA と同じ新規口座にまとめる → 口座は 2 つ作られる
+  await sheet.locator('select[data-group="rakuten:taxable"]').selectOption({ index: 0 });
+  await sheet.getByRole('button', { name: '取り込む' }).click();
+  await waitText(page.locator('.toast-msg').last(), /追加 3・更新 0/);
+  const assets = page.locator('#view');
+  await waitText(assets, /9901 テスト電機\s*NISA/);
+  assert.match(await assets.innerText(), /楽天証券（NISA）/);
+  assert.match(await assets.innerText(), /SBI証券（課税口座）/);
+  assert.match(await assets.innerText(), /現在値未入力/);
+  // 予想配当: 100×50 + 200×10 + 0 = 7,000
+  assert.match(await assets.innerText(), /予想年間配当（税引前）\s*¥7,000/);
+  // 再取り込み: 数量・取得単価の更新 1、変更なし 1、削除候補 1（前回の口座の対応を覚えている）
+  await importFile(f2);
+  assert.match(await page.locator('#divcal-summary').innerText(), /追加 0 件・更新 1 件・変更なし 1 件・削除候補 1 件/);
+  assert.match(await page.locator('#divcal-preview').innerText(), /数量 100→150、取得単価 1,000→1,100/);
+  await sheet.getByRole('button', { name: '取り込む' }).click();
+  await waitText(page.locator('.toast-msg').last(), /追加 0・更新 1/);
+  await waitText(assets, /予想年間配当（税引前）\s*¥9,500/);
+  assert.doesNotMatch(await assets.innerText(), /テスト食品/);
+  // 元に戻す
+  await page.locator('.toast').last().getByRole('button', { name: '元に戻す' }).click();
+  await waitText(assets, /テスト食品/);
+  // 不正なファイルは拒否
+  const bad = path.join(TMP, 'not-divcal.json');
+  fs.writeFileSync(bad, JSON.stringify({ format: 'something-else' }));
+  await go(page, '#/assets');
+  const fc = page.waitForEvent('filechooser');
+  await page.click('#btn-divcal-import');
+  await (await fc).setFiles(bad);
+  await waitText(page.locator('.toast-msg').last(), /配当カレンダーの出力ファイルではありません/);
+  await check();
+  await ctx.close();
+});
+
 test('予算設定と着地予測、定期取引の自動登録', async () => {
   const { ctx, page, check } = await open();
   await go(page, '#/budget');

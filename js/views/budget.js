@@ -4,7 +4,7 @@ import { icon } from '../ui/icons.js';
 import { pageHeader, card, kpi, progress, openSheet, moneyInput, toast, segmented, empty, badge } from '../ui/components.js';
 import { app, txs, undoAction, currentYm } from '../services.js';
 import { monthlyBudgetReport, yearlyBudgetReport } from '../core/budget.js';
-import { addMonths, formatYmJa, ymParts } from '../core/dates.js';
+import { addMonths, formatYmJa, ymParts, periodRangeJa } from '../core/dates.js';
 import { formatYen, formatPct } from '../core/money.js';
 import { newId } from '../core/ids.js';
 
@@ -27,7 +27,7 @@ function monthly(root) {
   const wrap = h('div', null,
     h('div', { class: 'month-switch' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': '前の月', onclick: () => { st.ym = addMonths(ym, -1); root.replaceWith(render()); } }, icon('left')),
-      h('span', { class: 'month-label' }, formatYmJa(ym)),
+      h('span', { class: 'month-label' }, formatYmJa(ym), periodRangeJa(ym) ? h('small', { class: 'period-range' }, periodRangeJa(ym)) : null),
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': '次の月', onclick: () => { st.ym = addMonths(ym, 1); root.replaceWith(render()); } }, icon('right'))),
     h('div', { class: 'kpi-row kpi-4' },
       kpi('予算', t.budget != null ? formatYen(t.budget) : '未設定', { sub: t.budgetSource === 'total' ? '全体予算' : 'カテゴリ予算の合計' }),
