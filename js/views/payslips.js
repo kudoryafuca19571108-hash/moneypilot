@@ -1,16 +1,17 @@
 // 給与明細。明細レコードが正。家計簿（収支）へは差引支給額で収入取引を1件だけ連携する（二重計上なし）。
 // PDF は端末内で読み取り、PDF ファイル自体は保存しない。支給の内訳はメモ、控除は項目ごとに保存して集計する。
-import { h, pickFile, clear } from '../ui/dom.js';
+import { h, pickFile, clear, download } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { pageHeader, card, kpi, openSheet, field, select, moneyInput, toggle, toast, confirmDialog, promptDialog, empty, badge, table, segmented, iconButton } from '../ui/components.js';
 import { app, accountOptions, accountName, savePayslip, deletePayslip, payslipTxCandidates, rememberPayslipLabels } from '../services.js';
 import { formatYen, formatPct } from '../core/money.js';
-import { formatDateJa, formatYmJa, isValidDate, isValidYm } from '../core/dates.js';
+import { formatDateJa, formatYmJa, isValidDate, isValidYm, clampDate } from '../core/dates.js';
 import { newId } from '../core/ids.js';
 import { ACCOUNT_TYPES } from '../core/schema.js';
 import {
-  PAYSLIP_KINDS, LABEL_CLASSES, GROUP_LABEL, deductionGroup, normalizeLabel, sumDeductions, computeNet,
-  draftFromPrevious, yearlyPayslipReport, parsePayslipItems, buildFromPairs,
+  PAYSLIP_KINDS, AMOUNT_CLASSES, DATE_CLASSES, GROUP_LABEL, deductionGroup, normalizeLabel, sumDeductions, computeNet,
+  draftFromPrevious, yearlyPayslipReport, parsePayslipItems, buildFromPairs, hintFromFileName,
+  normalizeTemplate, updateTemplate, templateFromRows, parseTemplateFile, templateFile, datesFromPairs,
 } from '../core/payslip.js';
 import { extractPdfItems, PdfCancelled } from '../ui/pdf.js';
 
@@ -37,6 +38,7 @@ function render() {
 
   if (!rep.rows.length) {
     root.append(card(null, empty('この年の給与明細はまだありません。給与明細の PDF を読み取るか、手入力で登録してください。')));
+    root.append(templateCard());
     root.append(note());
     return root;
   }
@@ -75,6 +77,7 @@ function render() {
         h('small', null, `支給日 ${formatDateJa(p.payDate, { year: true })} ・ 総支給 ${formatYen(p.gross)} ・ 控除 ${formatYen(r.deductionTotal)}${p.accountId ? ` ・ ${accountName(p.accountId)}` : ''}`)),
       h('span', { class: 'amount tone-pos' }, formatYen(p.net)));
   }))));
+  root.append(templateCard());
   root.append(note());
   return root;
 }
@@ -94,7 +97,8 @@ async function importPdf() {
     const { items } = await extractPdfItems(file, {
       askPassword: (retry) => promptDialog(retry ? 'パスワードが違います。もう一度入力してください。' : 'この PDF にはパスワードが設定されています。', { title: 'PDF のパスワード', type: 'password' }),
     });
-    parsed = parsePayslipItems(items, { learned: app.store.settings.payslipLabels ?? {} });
+    const settings = app.store.settings;
+    parsed = parsePayslipItems(items, { learned: settings.payslipLabels ?? {}, templates: settings.payslipTemplates ?? [] });
   } catch (e) {
     if (e instanceof PdfCancelled) return;
     console.error(e);
@@ -103,42 +107,76 @@ async function importPdf() {
   }
   clear(document.getElementById('toast-root')); // 「読み取っています」の表示を消す
   if (!parsed.pairs.length) {
-    toast('この PDF から金額の項目を読み取れませんでした（画像として作られた PDF の可能性があります）。手入力で登録してください。', { type: 'error' });
+    toast('この PDF から金額を読み取れませんでした（紙をスキャンした画像の PDF の可能性があります）。手入力で登録してください。', { type: 'error' });
     return;
   }
-  review(parsed);
+  // ファイル名（例: 2026.11.pdf、202612_syoyo_….pdf）からの補完
+  const hint = hintFromFileName(file.name);
+  if (!parsed.template && hint.kind) parsed.kind = hint.kind;
+  parsed.month ??= hint.month;
+  // 支給日が PDF にない書式は、同じ種別の前回の支給日（日）から推定
+  let payDateHint = '';
+  if (!parsed.payDate && parsed.month) {
+    const prev = sortedSlips().find((p) => p.kind === parsed.kind);
+    if (prev) {
+      const [y, m] = parsed.month.split('-').map(Number);
+      parsed.payDate = clampDate(y, m, Number(prev.payDate.slice(8)));
+      payDateHint = `PDF に支給日がないため、前回（${Number(prev.payDate.slice(8))}日）から推定しました`;
+    } else payDateHint = 'PDF に支給日がありません。入力してください（次回からは前回の日付で推定します）';
+  }
+  review(parsed, { payDateHint });
 }
 
-/** 読み取り結果の確認。項目ごとに分類を選び、検算を見ながら直す */
-function review(parsed) {
+/** 読み取り結果の確認。項目ごとに分類と項目名を直し、検算を見ながら確定する */
+function review(parsed, { payDateHint = '' } = {}) {
   const pairs = parsed.pairs.map((p) => ({ ...p }));
+  const tplMode = !!parsed.template;
   const checksBox = h('ul', { class: 'check-list' });
+  const sum = h('p', { class: 'strong' });
   const update = () => {
     const b = buildFromPairs(pairs);
     clear(checksBox);
     for (const c of b.checks) checksBox.append(h('li', { class: c.ok ? 'tone-pos' : 'tone-warn' }, icon(c.ok ? 'check' : 'alert', { size: 16 }), ' ', c.msg));
     sum.textContent = `総支給 ${formatYen(b.gross)} − 控除 ${formatYen(sumDeductions(b.deductions))}（${b.deductions.length}項目） = 差引 ${formatYen(b.net)}`;
   };
-  const sum = h('p', { class: 'strong' });
-  const options = Object.entries(LABEL_CLASSES).map(([value, label]) => ({ value, label }));
-  const rows = pairs.map((p) => h('tr', { class: p.by === 'unknown' ? 'row-warn' : null },
-    h('th', { scope: 'row' }, p.label),
+  const options = [
+    { group: '金額', options: Object.entries(AMOUNT_CLASSES).map(([value, label]) => ({ value, label })) },
+    { group: '年月・支給日', options: Object.entries(DATE_CLASSES).map(([value, label]) => ({ value, label })) },
+  ];
+  const rowEl = (p, warn = true) => h('tr', { class: warn && p.by === 'unknown' ? 'row-warn' : null, 'data-label': p.label || null },
+    h('td', null, h('input', { class: 'input input-small', value: p.label, maxlength: 40, placeholder: '項目名', 'aria-label': '項目名', oninput: (e) => { p.label = e.target.value; p.by = 'user'; update(); } })),
     h('td', { class: 'num' }, formatYen(p.amount, { unit: false })),
-    h('td', null, select(options, p.cls, { 'aria-label': `${p.label} の分類`, class: 'input input-small', onchange: (e) => { p.cls = e.target.value; p.by = 'user'; update(); } }))));
+    h('td', null, select(options, p.cls, { 'aria-label': `${p.label || formatYen(p.amount)} の分類`, class: 'input input-small', onchange: (e) => { p.cls = e.target.value; p.by = 'user'; syncDates(); update(); } })));
+  const head = () => h('thead', null, h('tr', null, h('th', { scope: 'col' }, '項目'), h('th', { scope: 'col', class: 'num' }, '金額'), h('th', { scope: 'col' }, '分類')));
+  // 初めての書式で項目名を読めない（総支給額も見つからない）場合は、全部の値を出して分類してもらう
+  const setup = !tplMode && !pairs.some((p) => p.cls === 'gross' || p.cls === 'net');
+  // それ以外は、対象外の値（勤怠・口座番号・累計など）を折りたたむ
+  const hidden = (p) => !setup && p.cls === 'ignore' && (tplMode ? p.by !== 'user' : p.by === 'unknown' && !p.label);
+  const main = pairs.filter((p) => !hidden(p));
+  const rest = pairs.filter(hidden);
   let remember = true;
   const kind = { v: parsed.kind };
   const month = h('input', { class: 'input', type: 'month', value: parsed.month ?? '' });
   const payDate = h('input', { class: 'input', type: 'date', value: parsed.payDate ?? '' });
+  // 年月・支給日の欄に分類した値があれば、上の入力欄に反映する
+  function syncDates() {
+    const d = datesFromPairs(pairs);
+    if (d.month) month.value = d.month;
+    if (d.payDate) payDate.value = d.payDate;
+  }
   const body = h('div', null,
+    tplMode && h('p', { class: 'small tone-pos' }, icon('check', { size: 16 }), ` 書式「${parsed.template.name}」で読み取りました`),
     h('div', { class: 'grid-3' },
       field('種別', segmented(Object.entries(PAYSLIP_KINDS).map(([value, label]) => ({ value, label })), kind.v, (v) => { kind.v = v; }, { name: '明細の種別' })),
-      field('明細の年月', month), field('支給日', payDate, { hint: parsed.payDate ? '' : '読み取れませんでした。入力してください' })),
-    h('p', { class: 'small muted' }, '読み取った項目と金額です。分類が違うものは選び直してください（「対象外」は保存しません）。'),
-    h('div', { class: 'table-wrap' }, h('table', { class: 'table table-review' },
-      h('thead', null, h('tr', null, h('th', { scope: 'col' }, '項目'), h('th', { scope: 'col', class: 'num' }, '金額'), h('th', { scope: 'col' }, '分類'))),
-      h('tbody', null, rows))),
+      field('明細の年月', month), field('支給日', payDate, { hint: payDateHint || (parsed.payDate ? '' : '読み取れませんでした。入力してください') })),
+    setup
+      ? h('p', { class: 'small tone-warn' }, 'この PDF は項目名を文字として読み取れませんでした（項目名が画像として印刷されている書式）。PDF を別のアプリで開いて見比べながら、必要な金額に分類と項目名を付けてください。「書式に記憶」をオンにすると、次回から同じ書式は自動で読み取ります。')
+      : h('p', { class: 'small muted' }, '読み取った金額です。分類や項目名が違うものは直してください（「対象外」は保存しません）。'),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table table-review' }, head(), h('tbody', null, main.map((p) => rowEl(p))))),
+    rest.length ? h('details', { class: 'small' }, h('summary', null, `対象外の値（勤怠・口座・累計など ${rest.length}件）`),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'table table-review' }, head(), h('tbody', null, rest.map((p) => rowEl(p, false)))))) : null,
     sum, checksBox,
-    toggle('この分類を記憶して、次回から自動で分類する', remember, (v) => { remember = v; }),
+    toggle(tplMode || setup ? '分類・項目名を書式に記憶して、次回から自動で読み取る' : 'この分類を記憶して、次回から自動で分類する', remember, (v) => { remember = v; }),
     h('details', { class: 'small' }, h('summary', null, '読み取った文字をすべて表示'), h('pre', { class: 'pre small muted pdf-text' }, parsed.text)));
   update();
   openSheet('給与明細の読み取り結果', body, {
@@ -147,7 +185,18 @@ function review(parsed) {
       { label: 'キャンセル' },
       { label: '次へ（内容を確認）', primary: true, onClick: async () => {
         if (!isValidYm(month.value) || !isValidDate(payDate.value)) { toast('明細の年月と支給日を入力してください', { type: 'error' }); return false; }
-        if (remember) await rememberPayslipLabels(Object.fromEntries(pairs.map((p) => [normalizeLabel(p.label), p.cls])));
+        if (pairs.some((p) => (p.cls === 'deduction' || p.cls === 'payment') && !normalizeLabel(p.label))) { toast('控除・支給に分類した値には項目名を入力してください', { type: 'error' }); return false; }
+        if (remember) {
+          if (tplMode) {
+            if (pairs.some((p) => p.by === 'user')) await saveTemplates(templates().map((t) => (t.id === parsed.template.id ? updateTemplate(t, pairs) : t)));
+          } else if (setup) {
+            // 項目名を文字で読めない PDF: 値の位置を書式として記憶する（次回から自動）
+            const t = templateFromRows(pairs, { id: newId('tpl'), name: `${PAYSLIP_KINDS[kind.v]}明細の書式`, kind: kind.v });
+            if (t && t.cells.some((c) => c.cls === 'gross') && t.cells.some((c) => c.cls === 'net')) await saveTemplates([...templates(), t]);
+          } else {
+            await rememberPayslipLabels(Object.fromEntries(pairs.filter((p) => normalizeLabel(p.label)).map((p) => [normalizeLabel(p.label), p.cls])));
+          }
+        }
         const b = buildFromPairs(pairs);
         let draft = { kind: kind.v, month: month.value, payDate: payDate.value, gross: b.gross, payMemo: b.payMemo, deductions: b.deductions, net: b.net, memo: '' };
         const same = app.store.list('payslips').find((p) => p.kind === draft.kind && p.month === draft.month);
@@ -160,6 +209,41 @@ function review(parsed) {
       } },
     ],
   });
+}
+
+// ---- 書式テンプレート（項目名が画像の PDF 用） ------------------------------
+const templates = () => (app.store.settings.payslipTemplates ?? []).map(normalizeTemplate).filter(Boolean);
+const saveTemplates = (list) => app.store.updateSettings({ payslipTemplates: list });
+
+function templateCard() {
+  const list = templates();
+  return card('明細の書式', h('div', null,
+    h('p', { class: 'small muted' }, '項目名が画像として印刷されている明細 PDF は、「書式」（どの位置の金額がどの項目か）を使って読み取ります。書式は確認画面で分類を直すと自動で作成・更新されます。別の端末やアプリ版へは書き出したファイルで移せます。'),
+    list.length ? h('ul', { class: 'manage-list' }, list.map((t) => h('li', null,
+      h('span', { class: 'manage-main' }, h('strong', null, t.name), h('small', null, `${t.kind ? PAYSLIP_KINDS[t.kind] : '種別なし'} ・ 欄 ${t.cells.length}件`)),
+      iconButton('trash', `書式「${t.name}」を削除`, async () => {
+        if (await confirmDialog(`書式「${t.name}」を削除しますか？登録済みの明細は変わりません。`, { danger: true, confirmText: '削除' })) { await saveTemplates(templates().filter((x) => x.id !== t.id)); toast('書式を削除しました'); }
+      })))) : h('p', { class: 'small muted' }, '書式はまだありません。'),
+    h('div', { class: 'form-actions' },
+      h('button', { type: 'button', class: 'btn btn-small', id: 'btn-template-import', onclick: importTemplates }, icon('upload', { size: 16 }), '書式を読み込む'),
+      list.length ? h('button', { type: 'button', class: 'btn btn-small', onclick: () => download('moneypilot-payslip-templates.json', JSON.stringify(templateFile(list), null, 1)) }, icon('download', { size: 16 }), '書式を書き出す') : null)), { id: 'payslip-templates' });
+}
+
+async function importTemplates() {
+  const file = await pickFile('.json,application/json');
+  if (!file) return;
+  let list;
+  try {
+    if (file.size > 1024 * 1024) throw new Error('ファイルが大きすぎます');
+    list = parseTemplateFile(JSON.parse(await file.text()));
+  } catch (e) { toast(`読み込めませんでした: ${e.message}`, { type: 'error' }); return; }
+  const cur = templates();
+  const ids = new Set(list.map((t) => t.id));
+  const replaced = cur.filter((t) => ids.has(t.id)).length;
+  const msg = `${list.length}件の書式（${list.map((t) => t.name).join('、')}）を読み込みます。${replaced ? `同じ書式 ${replaced}件は置き換えます。` : ''}`;
+  if (!(await confirmDialog(msg, { title: '書式の読み込み', confirmText: '読み込む' }))) return;
+  await saveTemplates([...cur.filter((t) => !ids.has(t.id)), ...list]);
+  toast('書式を読み込みました');
 }
 
 // ---- 明細の編集 ------------------------------------------------------------

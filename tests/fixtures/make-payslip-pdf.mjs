@@ -33,6 +33,17 @@ export function payslipTexts({ layout = 'grid', month = '2026-11', payDate = '20
   const gross = total(sample.payments);
   const ded = total(sample.deductions);
 
+  if (layout === 'form') {
+    // 項目名が背景の画像として印刷され、値だけが文字になっている書式の再現（項目名の文字を入れない）
+    const f = formGeometry(sample);
+    texts.length = 0; // 見出し（年月分・支給日・氏名）も画像側にある想定で、文字にしない
+    put(f.year.x, f.year.y, String(y));
+    put(f.month.x, f.month.y, String(m));
+    for (const v of f.values) putR(v.right, v.y, yen(v.amount));
+    put(470, 600, '20'); // 勤怠（欄の外の数値）
+    put(400, 820, '1234567'); // 口座番号など（欄の外）
+    return { texts, rects: f.cells };
+  }
   if (layout === 'grid') {
     // 見出しが左端（行の帯の中央）にあり、項目名の真下に金額がある形
     const band = (header, top, rows, last) => {
@@ -68,12 +79,41 @@ export function payslipTexts({ layout = 'grid', month = '2026-11', payDate = '20
   return texts;
 }
 
+/** 架空の書式の配置（欄の矩形と値の位置）。テンプレートと PDF で共通に使う */
+function formGeometry(sample = SAMPLE) {
+  const cells = [];
+  const values = [];
+  const cell = (x0, base, cls, label, amount) => {
+    cells.push({ x0, y0: base - 3, x1: x0 + 80, y1: base + 11, cls, label });
+    if (amount != null) values.push({ right: x0 + 76, y: base, amount });
+  };
+  const gross = total(sample.payments);
+  const ded = total(sample.deductions);
+  cell(120, 760, 'gross', '支給合計', gross);
+  cell(280, 760, 'deductionTotal', '控除合計', ded);
+  cell(440, 760, 'net', '差引支給額', gross - ded);
+  sample.payments.forEach(([l, v], i) => cell(120, 720 - i * 15, 'payment', l, v));
+  cell(120, 720 - sample.payments.length * 15, 'payment', '特別手当', null); // 今月は値のない欄
+  sample.deductions.forEach(([l, v], i) => cell(360, 720 - i * 15, 'deduction', l, v));
+  cells.push({ x0: 50, y0: 795, x1: 95, y1: 812, cls: 'ymYear', label: '年' }, { x0: 95, y0: 795, x1: 120, y1: 812, cls: 'ymMonth', label: '月' });
+  return { cells, values, year: { x: 60, y: 800 }, month: { x: 100, y: 800 } };
+}
+
+/** 架空の書式テンプレート（layout: 'form' の PDF 用） */
+export function formTemplate({ id = 'tpl_test_form', name = 'テスト株式会社 給与明細', kind = 'salary' } = {}) {
+  return { id, name, kind, cells: formGeometry().cells };
+}
+
 /** pdf.js の getTextContent と同じ形の文字片（ユニットテスト用。全角・半角とも 1 文字 = 1em） */
-export const payslipItems = (opts) => payslipTexts(opts).map(([x, y, size, str]) => ({ str, x, y, w: str.length * size, h: size }));
+const textsOf = (r) => (Array.isArray(r) ? r : r.texts);
+export const payslipItems = (opts) => textsOf(payslipTexts(opts)).map(([x, y, size, str]) => ({ str, x, y, w: str.length * size, h: size }));
 
 export function makePayslipPdf(opts = {}) {
-  const texts = payslipTexts(opts);
-  const content = texts.map(([x, yy, size, s]) => `BT /F1 ${size} Tf 1 0 0 1 ${x.toFixed(2)} ${yy} Tm <${hex(s)}> Tj ET`).join('\n');
+  const r = payslipTexts(opts);
+  const texts = textsOf(r);
+  // 書式の罫線（項目名の代わりに枠だけを描く）
+  const rects = (r.rects ?? []).map((c) => `${c.x0 - 80} ${c.y0} 80 ${c.y1 - c.y0} re ${c.x0} ${c.y0} ${c.x1 - c.x0} ${c.y1 - c.y0} re S`).join('\n');
+  const content = (rects ? `${rects}\n` : '') + texts.map(([x, yy, size, s]) => `BT /F1 ${size} Tf 1 0 0 1 ${x.toFixed(2)} ${yy} Tm <${hex(s)}> Tj ET`).join('\n');
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',

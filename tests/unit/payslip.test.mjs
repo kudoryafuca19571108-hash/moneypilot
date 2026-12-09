@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import {
   tokenize, pairLabels, parsePayslipItems, buildFromPairs, classifyLabel, detectHeader, deductionGroup,
   yearlyPayslipReport, draftFromPrevious, computeNet, netGap, normalizeLabel,
+  pickTemplate, parseTemplateFile, templateFile, updateTemplate, templateFromRows, datesFromPairs, hintFromFileName,
 } from '../../js/core/payslip.js';
 import { validateRecord, migrateData, DATA_SCHEMA_VERSION, STORES } from '../../js/core/schema.js';
 import { buildBackup, validateBackup } from '../../js/core/backup.js';
 import { Store } from '../../js/core/store.js';
 import { MemoryBackend } from '../../js/core/db.js';
-import { payslipItems, SAMPLE, SAMPLE_GROSS, SAMPLE_DEDUCTION, SAMPLE_NET } from '../fixtures/make-payslip-pdf.mjs';
+import { payslipItems, formTemplate, SAMPLE, SAMPLE_GROSS, SAMPLE_DEDUCTION, SAMPLE_NET } from '../fixtures/make-payslip-pdf.mjs';
 
 for (const layout of ['grid', 'list']) {
   test(`PDF の文字片から明細を読み取る（${layout === 'grid' ? '見出しが左端・金額が項目名の下' : '左右の表・金額が項目名の右'}）`, () => {
@@ -140,4 +141,71 @@ test('全件置き換え（復元・移行）が失敗しても元のデータ�
   await assert.rejects(() => s.replaceAll(data));
   const reloaded = await new Store(backend).init();
   assert.ok(reloaded.get('transactions', 'tx_keep'), '保存先のデータは消えていない');
+});
+
+test('書式テンプレート: 項目名が画像の PDF を欄の位置で読み取る', () => {
+  const items = payslipItems({ layout: 'form', month: '2026-10' });
+  // テンプレートなしでは項目名がないため読み取れない（検算が通らない）
+  assert.ok(!buildFromPairs(parsePayslipItems(items).pairs).checks.every((c) => c.ok));
+  const tpl = formTemplate();
+  const other = { ...formTemplate({ id: 'tpl_other', name: '別の書式' }), cells: [{ x0: 0, y0: 0, x1: 10, y1: 10, cls: 'gross', label: 'x' }] };
+  const r = parsePayslipItems(items, { templates: [other, tpl] });
+  assert.deepEqual(r.template, { id: tpl.id, name: tpl.name });
+  assert.equal(r.kind, 'salary');
+  assert.equal(r.month, '2026-10'); // 年・月の欄から
+  assert.equal(r.payDate, null); // 支給日の欄がない書式
+  const b = buildFromPairs(r.pairs);
+  assert.ok(b.checks.length === 3 && b.checks.every((c) => c.ok), JSON.stringify(b.checks));
+  assert.deepEqual(b.deductions, SAMPLE.deductions.map(([name, amount]) => ({ name, amount })));
+  assert.equal(b.net, SAMPLE_NET);
+  // 欄の外の数値（勤怠・口座番号）は対象外
+  assert.deepEqual(r.pairs.filter((p) => p.by === 'outside').map((p) => p.cls), ['ignore', 'ignore']);
+  // 総支給額・差引支給額の欄に値がない書式は選ばない
+  assert.equal(pickTemplate(tokenize(payslipItems({ layout: 'list' })), [tpl]), null);
+});
+
+test('書式テンプレート: 直した分類の反映・新規作成・ファイルの検証', () => {
+  const tpl = formTemplate();
+  const r = parsePayslipItems(payslipItems({ layout: 'form' }), { templates: [tpl] });
+  // 「持株会」を対象外に、欄の外の値（勤怠）を支給に（例）
+  const rows = r.pairs.map((p) => ({ ...p }));
+  const mochikabu = rows.find((p) => p.label === '持株会');
+  Object.assign(mochikabu, { cls: 'ignore', by: 'user' });
+  const outside = rows.find((p) => p.by === 'outside' && p.amount === 20);
+  Object.assign(outside, { cls: 'payment', label: '休日出勤', by: 'user' });
+  const t2 = updateTemplate(tpl, rows);
+  assert.equal(t2.cells.length, tpl.cells.length + 1);
+  const r2 = parsePayslipItems(payslipItems({ layout: 'form' }), { templates: [t2] });
+  assert.equal(r2.pairs.find((p) => p.label === '持株会').cls, 'ignore');
+  assert.equal(r2.pairs.find((p) => p.label === '休日出勤').cls, 'payment');
+
+  // 項目名のない PDF で、確認画面で付けた分類から書式を新しく作る
+  const plain = parsePayslipItems(payslipItems({ layout: 'form' })).pairs.map((p) => ({ ...p }));
+  const g = tpl.cells.find((c) => c.cls === 'gross');
+  assert.ok(plain.length >= 15 && plain.every((p) => p.cls === 'ignore' && p.by === 'unknown'), '項目名のない値も一覧に出る');
+  for (const p of plain) {
+    const c = tpl.cells.find((x) => p.x + p.w / 2 > x.x0 && p.x + p.w / 2 < x.x1 && p.y > x.y0 && p.y < x.y1);
+    if (c) Object.assign(p, { cls: c.cls, label: c.label, by: 'user' });
+  }
+  const created = templateFromRows(plain, { id: 'tpl_new', name: '新しい書式', kind: 'salary' });
+  assert.ok(created.cells.some((c) => c.cls === 'gross') && g);
+  const again = parsePayslipItems(payslipItems({ layout: 'form', month: '2026-09' }), { templates: [created] });
+  assert.equal(again.template.id, 'tpl_new');
+  assert.ok(buildFromPairs(again.pairs).checks.every((c) => c.ok));
+
+  // ファイル形式の往復と不正なファイルの拒否
+  assert.deepEqual(parseTemplateFile(JSON.parse(JSON.stringify(templateFile([tpl]))))[0].cells.length, tpl.cells.length);
+  assert.throws(() => parseTemplateFile({ format: 'x', templates: [] }), /書式ファイルではありません/);
+  assert.throws(() => parseTemplateFile(templateFile([{ ...tpl, cells: [{ x0: 1, y0: 1, x1: 0, y1: 2, cls: 'gross' }] }])), /不正/);
+  assert.throws(() => parseTemplateFile(templateFile([{ ...tpl, cells: [{ x0: 0, y0: 0, x1: 1, y1: 1, cls: 'evil' }] }])), /不正/);
+  assert.throws(() => parseTemplateFile(templateFile([{ ...tpl, id: '<script>' }])), /不正/);
+});
+
+test('年月・支給日の欄、ファイル名からの推定', () => {
+  assert.deepEqual(datesFromPairs([{ cls: 'payYear', amount: 2026 }, { cls: 'payMonth', amount: 12 }, { cls: 'payDay', amount: 10 }, { cls: 'ymYear', amount: 2026 }]), { month: '2026-12', payDate: '2026-12-10' });
+  assert.deepEqual(datesFromPairs([{ cls: 'ymYear', amount: 2026 }, { cls: 'ymMonth', amount: 13 }]), { month: null, payDate: null });
+  assert.deepEqual(datesFromPairs([{ cls: 'payYear', amount: 2026 }, { cls: 'payMonth', amount: 2 }, { cls: 'payDay', amount: 30 }]), { month: null, payDate: null });
+  assert.deepEqual(hintFromFileName('2026.11.pdf'), { kind: null, month: '2026-11' });
+  assert.deepEqual(hintFromFileName('202612_syoyo_000.pdf'), { kind: 'bonus', month: '2026-12' });
+  assert.deepEqual(hintFromFileName('明細.pdf'), { kind: null, month: null });
 });

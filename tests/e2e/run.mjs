@@ -8,7 +8,8 @@ import path from 'node:path';
 import { chromium } from '../../tools/pw.mjs';
 import { createServer } from '../../tools/serve.mjs';
 import { makeDemo } from '../fixtures/make-demo.mjs';
-import { makePayslipPdf } from '../fixtures/make-payslip-pdf.mjs';
+import { makePayslipPdf, formTemplate } from '../fixtures/make-payslip-pdf.mjs';
+import { templateFile } from '../../js/core/payslip.js';
 
 const PORT = 8190 + Math.floor(Math.random() * 500);
 const BASE = `http://localhost:${PORT}/`;
@@ -358,6 +359,98 @@ test('給与明細 PDF: 読み取り → 確認 → 登録、既存の給与取�
   await waitText(page.locator('#view'), /この年の給与明細はまだありません/);
   await go(page, '#/tx');
   assert.equal(await page.locator('.tx-row').count(), 1);
+  await check();
+  await ctx.close();
+});
+
+test('給与明細: 項目名が画像の PDF を書式テンプレートで読み取る（読み込み・支給日の推定・直した分類の記憶）', async () => {
+  const { ctx, page, check } = await open();
+  const tplPath = path.join(TMP, 'templates.json');
+  fs.writeFileSync(tplPath, JSON.stringify(templateFile([formTemplate()])));
+  const pdf10 = path.join(TMP, '2026.10.pdf');
+  const pdf11 = path.join(TMP, '2026.11.pdf');
+  fs.writeFileSync(pdf10, makePayslipPdf({ layout: 'form', month: '2026-10' }));
+  fs.writeFileSync(pdf11, makePayslipPdf({ layout: 'form', month: '2026-11' }));
+  await go(page, '#/payslips');
+  // 書式なし: 項目名を読めない → 全部の値を出して分類を案内
+  const read = async (file) => {
+    const fc = page.waitForEvent('filechooser');
+    await page.click('#btn-payslip-pdf');
+    await (await fc).setFiles(file);
+    await page.waitForSelector('.table-review', { timeout: 15000 });
+    return page.locator('.sheet').last();
+  };
+  let sheet = await read(pdf10);
+  await waitText(sheet, /項目名を文字として読み取れませんでした/);
+  await sheet.getByRole('button', { name: 'キャンセル' }).click();
+  // 書式を読み込む
+  const fc = page.waitForEvent('filechooser');
+  await page.click('#btn-template-import');
+  await (await fc).setFiles(tplPath);
+  await page.locator('.sheet').last().getByRole('button', { name: '読み込む' }).click();
+  await waitText(page.locator('#payslip-templates'), /テスト株式会社 給与明細/);
+  // 1 か月目: 書式で読み取り、年月は欄から、支給日は PDF にないので入力
+  sheet = await read(pdf10);
+  await waitText(sheet, /書式「テスト株式会社 給与明細」で読み取りました/);
+  assert.equal(await sheet.locator('.check-list .tone-warn').count(), 0, await sheet.locator('.check-list').innerText());
+  assert.equal(await sheet.locator('input[type=month]').inputValue(), '2026-10');
+  assert.equal(await sheet.locator('input[type=date]').inputValue(), '');
+  await waitText(sheet, /PDF に支給日がありません/);
+  assert.equal(await sheet.locator('details').first().locator('tr').count(), 3); // 対象外（欄外の 2 件 + 見出し行）
+  // 「持株会」を対象外に直して記憶
+  const row = sheet.locator('.table-review tbody tr[data-label="持株会"]');
+  await row.locator('select').selectOption('ignore');
+  await sheet.locator('input[type=date]').fill('2026-10-23');
+  await sheet.getByRole('button', { name: '次へ（内容を確認）' }).click();
+  await page.waitForSelector('#payslip-net');
+  assert.equal(await page.locator('.deduction-row').count(), 7);
+  await page.locator('.sheet').last().getByRole('button', { name: '保存' }).click();
+  await page.waitForFunction(() => !document.querySelector('#payslip-net'));
+  // 2 か月目: 支給日は前回（23 日）から推定、持株会は記憶どおり対象外
+  sheet = await read(pdf11);
+  assert.equal(await sheet.locator('input[type=date]').inputValue(), '2026-11-23');
+  await waitText(sheet, /前回（23日）から推定/);
+  assert.equal(await sheet.locator('.table-review').first().locator('tr[data-label="持株会"]').count(), 0); // 対象外として折りたたまれる
+  assert.equal(await sheet.locator('details tr[data-label="持株会"]').count(), 1);
+  await sheet.getByRole('button', { name: 'キャンセル' }).click();
+  await check();
+  await ctx.close();
+});
+
+test('給与明細: 書式がない PDF で分類を付けると書式を作成し、次回から自動で読み取る', async () => {
+  const { ctx, page, check } = await open();
+  const pdf = path.join(TMP, 'form-setup.pdf');
+  fs.writeFileSync(pdf, makePayslipPdf({ layout: 'form', month: '2026-08' }));
+  await go(page, '#/payslips');
+  const read = async () => {
+    const fc = page.waitForEvent('filechooser');
+    await page.click('#btn-payslip-pdf');
+    await (await fc).setFiles(pdf);
+    await page.waitForSelector('.table-review', { timeout: 15000 });
+    return page.locator('.sheet').last();
+  };
+  let sheet = await read();
+  const setRow = async (amount, cls, label) => {
+    const row = sheet.locator('.table-review tbody tr', { has: page.locator(`td.num:text-is("${amount}")`) }).first();
+    await row.locator('select').selectOption(cls);
+    if (label) await row.locator('input').fill(label);
+  };
+  await setRow('398,018', 'gross');
+  await setRow('106,258', 'deductionTotal');
+  await setRow('291,760', 'net');
+  await setRow('36,600', 'deduction', '厚生年金');
+  await setRow('2,026', 'ymYear');
+  await setRow('8', 'ymMonth');
+  await sheet.locator('input[type=date]').fill('2026-08-25');
+  await sheet.getByRole('button', { name: '次へ（内容を確認）' }).click();
+  await page.waitForSelector('#payslip-net');
+  await page.locator('.sheet').last().getByRole('button', { name: 'キャンセル' }).click();
+  await waitText(page.locator('#payslip-templates'), /給与明細の書式/);
+  sheet = await read();
+  await waitText(sheet, /書式「給与明細の書式」で読み取りました/);
+  assert.equal(await sheet.locator('input[type=month]').inputValue(), '2026-08');
+  assert.equal(await sheet.locator('.table-review').first().locator('tr[data-label="厚生年金"] select').inputValue(), 'deduction');
+  await sheet.getByRole('button', { name: 'キャンセル' }).click();
   await check();
   await ctx.close();
 });

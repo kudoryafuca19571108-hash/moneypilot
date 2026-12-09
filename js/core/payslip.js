@@ -10,7 +10,7 @@ import { parseAmount } from './money.js';
 import { parseDateFlexible, isValidYm, makeYm, parts, clampDate, ymOf } from './dates.js';
 
 export const PAYSLIP_KINDS = { salary: '給与', bonus: '賞与' };
-export const LABEL_CLASSES = {
+export const AMOUNT_CLASSES = {
   deduction: '控除',
   payment: '支給',
   gross: '総支給額',
@@ -18,6 +18,9 @@ export const LABEL_CLASSES = {
   net: '差引支給額',
   ignore: '対象外',
 };
+// 年月・支給日の欄（書式テンプレートで使う。項目名が画像になっている PDF では文字から年月を読めないため）
+export const DATE_CLASSES = { ymYear: '明細の年', ymMonth: '明細の月', payYear: '支給日（年）', payMonth: '支給日（月）', payDay: '支給日（日）' };
+export const LABEL_CLASSES = { ...AMOUNT_CLASSES, ...DATE_CLASSES };
 export const GROUP_LABEL = { social: '社会保険料', tax: '税金', other: 'その他の控除' };
 
 const SOCIAL = /健康保険|健保|介護保険|厚生年金|年金保険|厚年|雇用保険|子ども・?子育て支援/;
@@ -165,7 +168,7 @@ export function pairLabels(tokens) {
     if (usedN.has(c.n) || usedL.has(c.l)) continue;
     usedN.add(c.n);
     usedL.add(c.l);
-    pairs.push({ label: c.l.text, amount: c.n.amount, x: c.l.x, y: c.l.y, h: c.l.h, w: c.l.w });
+    pairs.push({ label: c.l.text, amount: c.n.amount, x: c.l.x, y: c.l.y, h: c.l.h, w: c.l.w, nx: c.n.x, ny: c.n.y, nw: c.n.w, nh: c.n.h });
   }
   return pairs.sort((a, b) => (Math.abs(a.y - b.y) < a.h * 0.5 ? a.x - b.x : b.y - a.y));
 }
@@ -206,10 +209,23 @@ export function classifyLabel(label, { learned = {}, section = null } = {}) {
  * PDF の文字片から明細の候補を作る。
  * @returns {{ pairs:[{label, amount, cls, by}], kind, month, payDate, text }}
  */
-export function parsePayslipItems(items, { learned = {} } = {}) {
+export function parsePayslipItems(items, { learned = {}, templates = [] } = {}) {
   const tokens = tokenize(items);
+  const tpl = pickTemplate(tokens, templates);
+  if (tpl) {
+    const pairs = templateRows(tokens, tpl);
+    const text = readingText(tokens);
+    const head = detectHeader(text);
+    const dates = datesFromPairs(pairs);
+    return { pairs, text, template: { id: tpl.id, name: tpl.name }, kind: tpl.kind ?? head.kind, month: dates.month ?? head.month, payDate: dates.payDate ?? head.payDate };
+  }
   const headers = tokens.filter((t) => t.kind === 'text' && HEADER_RE.test(t.text));
-  const pairs = pairLabels(tokens).map((p) => ({ ...p, ...classifyLabel(p.label, { learned, section: sectionOf(p, headers) }) }));
+  const paired = pairLabels(tokens).map((p) => ({ ...p, ...classifyLabel(p.label, { learned, section: sectionOf(p, headers) }) }));
+  // 項目名と組にならなかった数値（項目名が画像の PDF では全部がこれ）も、確認画面で分類できるよう出す
+  const usedPos = new Set(paired.map((p) => `${p.nx},${p.ny}`));
+  const unpaired = tokens.filter((t) => t.kind === 'num' && t.amount != null && !usedPos.has(`${t.x},${t.y}`))
+    .map((t) => ({ label: '', amount: t.amount, x: t.x, y: t.y, w: t.w, h: t.h, cls: 'ignore', by: 'unknown' }));
+  const pairs = [...paired, ...unpaired].sort((a, b) => { const ya = a.ny ?? a.y; const yb = b.ny ?? b.y; return Math.abs(ya - yb) < (a.h || 1) * 0.5 ? (a.nx ?? a.x) - (b.nx ?? b.x) : yb - ya; });
   const text = readingText(tokens);
   return { pairs, text, ...detectHeader(text) };
 }
@@ -250,4 +266,146 @@ export function buildFromPairs(pairs) {
   if (grossPrinted == null && !payments.length) checks.push({ ok: false, msg: '総支給額が見つかりません' });
   const payMemo = payments.map((p) => `${normalizeLabel(p.label)} ${p.amount.toLocaleString()}`).join('\n');
   return { gross, deductions, net, payMemo, checks };
+}
+
+// ---- 書式テンプレート -------------------------------------------------------
+// 項目名が背景の画像として印刷され、値だけが文字になっている PDF（給与システムの帳票に多い）用。
+// テンプレートは「欄（PDF 座標の矩形）→ 分類・項目名」の一覧で、値の文字が入った欄で項目を決める。
+// 勤務先の書式そのものなので利用者のデータとして端末内（設定）に保存し、リポジトリには入れない。
+//   { id, name, kind: 'salary'|'bonus'|null, cells: [{ x0, y0, x1, y1, cls, label }] }
+
+export const TEMPLATE_FORMAT = 'moneypilot-payslip-templates';
+const MAX_CELLS = 600;
+const num = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 100000;
+
+/** テンプレート 1 件を検証して正規化する。不正なら null */
+export function normalizeTemplate(t) {
+  if (!t || typeof t !== 'object') return null;
+  if (typeof t.id !== 'string' || !/^[A-Za-z0-9_\-]{1,60}$/.test(t.id)) return null;
+  if (typeof t.name !== 'string' || !t.name.trim() || t.name.length > 60) return null;
+  if (t.kind != null && !PAYSLIP_KINDS[t.kind]) return null;
+  if (!Array.isArray(t.cells) || !t.cells.length || t.cells.length > MAX_CELLS) return null;
+  const cells = [];
+  for (const c of t.cells) {
+    if (!c || ![c.x0, c.y0, c.x1, c.y1].every(num) || c.x1 <= c.x0 || c.y1 <= c.y0) return null;
+    if (!LABEL_CLASSES[c.cls]) return null;
+    if (c.label != null && (typeof c.label !== 'string' || c.label.length > 40)) return null;
+    cells.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, cls: c.cls, label: normalizeLabel(c.label ?? '') });
+  }
+  return { id: t.id, name: t.name.trim(), kind: t.kind ?? null, cells };
+}
+
+/** テンプレートのファイル（書き出し形式）を検証。不正なら例外 */
+export function parseTemplateFile(obj) {
+  if (!obj || obj.format !== TEMPLATE_FORMAT || !Array.isArray(obj.templates)) throw new Error('MoneyPilot の給与明細の書式ファイルではありません');
+  if (obj.templates.length > 20) throw new Error('書式が多すぎます（20 件まで）');
+  return obj.templates.map((t, i) => {
+    const n = normalizeTemplate(t);
+    if (!n) throw new Error(`書式 ${i + 1} 件目の内容が不正です`);
+    return n;
+  });
+}
+
+export const templateFile = (templates) => ({ format: TEMPLATE_FORMAT, version: 1, templates });
+
+// 値の位置: 横は中央、縦はベースラインの少し上（欄の下端の罫線ぎりぎりに置かれることが多いため）
+const refPoint = (t) => ({ px: t.x + t.w / 2, py: t.y + t.h * 0.2 });
+function cellOf(t, cells) {
+  const { px, py } = refPoint(t);
+  let best = null;
+  let bestD = 2.01; // 欄の外 2pt までは許容
+  for (const c of cells) {
+    const dx = Math.max(c.x0 - px, 0, px - c.x1);
+    const dy = Math.max(c.y0 - py, 0, py - c.y1);
+    const d = Math.hypot(dx, dy);
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return best;
+}
+
+/** 数値の文字片それぞれに欄を割り当てる（同じ欄の複数の文字片は 1 つ目だけ） */
+export function templateRows(tokens, tpl) {
+  const used = new Set();
+  const rows = [];
+  for (const t of tokens) {
+    if (t.kind !== 'num' || t.amount == null) continue;
+    const c = cellOf(t, tpl.cells);
+    const inCell = c && !used.has(c);
+    if (inCell) used.add(c);
+    rows.push({
+      label: inCell ? c.label : '', amount: t.amount, x: t.x, y: t.y, w: t.w, h: t.h,
+      cls: inCell ? c.cls : 'ignore', by: inCell ? 'template' : 'outside',
+    });
+  }
+  return rows.sort((a, b) => (Math.abs(a.y - b.y) < a.h * 0.5 ? a.x - b.x : b.y - a.y));
+}
+
+/** 文字片に最も合うテンプレート。総支給額と差引支給額の欄に値があるものに限る */
+export function pickTemplate(tokens, templates) {
+  let best = null;
+  let bestScore = 0;
+  for (const raw of templates ?? []) {
+    const tpl = normalizeTemplate(raw);
+    if (!tpl) continue;
+    const rows = templateRows(tokens, tpl).filter((r) => r.by === 'template');
+    const has = (cls) => rows.some((r) => r.cls === cls);
+    if (!has('gross') || !has('net')) continue;
+    const score = rows.filter((r) => r.cls !== 'ignore').length;
+    if (score > bestScore) { bestScore = score; best = tpl; }
+  }
+  return best;
+}
+
+/** 年月・支給日の欄から日付を作る */
+export function datesFromPairs(pairs) {
+  const v = (cls) => pairs.find((p) => p.cls === cls)?.amount ?? null;
+  const y = v('ymYear');
+  const m = v('ymMonth');
+  const py = v('payYear') ?? y;
+  const pm = v('payMonth');
+  const pd = v('payDay');
+  const okM = (x) => x >= 1 && x <= 12;
+  let payDate = null;
+  if (py >= 2000 && py <= 2100 && okM(pm) && pd >= 1 && pd <= 31) {
+    const d = clampDate(py, pm, pd);
+    if (parts(d).d === pd) payDate = d;
+  }
+  let month = y >= 2000 && y <= 2100 && okM(m) ? makeYm(y, m) : null;
+  if (!month && payDate) month = payDate.slice(0, 7);
+  return { month, payDate };
+}
+
+/**
+ * 確認画面で利用者が直した分類をテンプレートに反映する（「この書式を記憶」）。
+ * 欄の中の値 → その欄の分類・項目名を更新。欄の外の値 → 値の周りに小さな欄を追加。
+ */
+// 値（数値）の位置。項目名と組にした行は項目名の位置も持つため、値の位置（nx…）を優先する
+const vpos = (r) => ({ x: r.nx ?? r.x, y: r.ny ?? r.y, w: r.nw ?? r.w, h: r.nh ?? r.h });
+
+export function updateTemplate(tpl, rows) {
+  const cells = tpl.cells.map((c) => ({ ...c }));
+  for (const r of rows) {
+    if (r.by !== 'user') continue;
+    const label = normalizeLabel(r.label);
+    const v = vpos(r);
+    const c = cellOf(v, cells);
+    if (c) { c.cls = r.cls; c.label = label; } else {
+      cells.push({ x0: v.x - 2, y0: v.y - 2, x1: v.x + v.w + 2, y1: v.y + v.h + 2, cls: r.cls, label });
+    }
+  }
+  return { ...tpl, cells: cells.slice(0, MAX_CELLS) };
+}
+
+/** 確認画面の値から新しいテンプレートを作る（項目名が文字にない PDF を初めて読むとき） */
+export function templateFromRows(rows, { id, name, kind }) {
+  const cells = rows.filter((r) => r.cls !== 'ignore').map((r) => { const v = vpos(r); return { x0: v.x - 2, y0: v.y - 2, x1: v.x + v.w + 2, y1: v.y + v.h + 2, cls: r.cls, label: normalizeLabel(r.label) }; });
+  return normalizeTemplate({ id, name, kind, cells });
+}
+
+/** ファイル名から年月・賞与を推定（例: 2026.11.pdf、202612_syoyo_xxx.pdf） */
+export function hintFromFileName(name) {
+  const n = String(name ?? '').normalize('NFKC');
+  const kind = /syoyo|shoyo|bonus|賞与|ボーナス/i.test(n) ? 'bonus' : null;
+  const m = n.match(/(20\d{2})[._\-年]?(0?[1-9]|1[0-2])(?!\d)/);
+  return { kind, month: m ? makeYm(Number(m[1]), Number(m[2])) : null };
 }

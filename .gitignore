@@ -11,6 +11,9 @@ Thumbs.db
 moneypilot-backup-*.json
 moneypilot-before-restore-*.json
 moneypilot-transactions-*.csv
+moneypilot-payslip-templates*.json
+*.pdf
+!tests/**/*.pdf
 *.csv
 private/
 data/

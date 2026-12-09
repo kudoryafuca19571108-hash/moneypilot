@@ -65,6 +65,7 @@ export function defaultSettings() {
     backupRemindDays: 30,
     dividendGoalAnnual: 0,
     payslipLabels: {}, // 給与明細 PDF の項目名 → 分類（deduction / payment / gross / deductionTotal / net / ignore）。読み取り時に学習
+    payslipTemplates: [], // 給与明細の書式テンプレート（項目名が画像の PDF 用。欄の位置 → 分類・項目名）。js/core/payslip.js
     defaultAccountId: null,
     recentMonths: 12,
     forecast: defaultForecast(),
