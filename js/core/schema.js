@@ -4,7 +4,7 @@
 
 import { isValidDate, isValidYm } from './dates.js';
 
-export const DATA_SCHEMA_VERSION = 1;
+export const DATA_SCHEMA_VERSION = 2;
 export const BACKUP_FORMAT = 'moneypilot-backup';
 export const BACKUP_FORMAT_ENCRYPTED = 'moneypilot-backup-encrypted';
 
@@ -12,6 +12,7 @@ export const BACKUP_FORMAT_ENCRYPTED = 'moneypilot-backup-encrypted';
 export const STORES = [
   'accounts', 'categories', 'transactions', 'recurring', 'templates', 'budgets',
   'valuations', 'holdings', 'dividends', 'bonuses', 'rules', 'attachments',
+  'payslips', // v0.3.0（スキーマ 2）で追加
 ];
 
 export const TX_TYPES = ['income', 'expense', 'transfer'];
@@ -63,6 +64,7 @@ export function defaultSettings() {
     dashboardWidgets: DASHBOARD_WIDGETS.map(([id]) => ({ id, on: true })),
     backupRemindDays: 30,
     dividendGoalAnnual: 0,
+    payslipLabels: {}, // 給与明細 PDF の項目名 → 分類（deduction / payment / gross / deductionTotal / net / ignore）。読み取り時に学習
     defaultAccountId: null,
     recentMonths: 12,
     forecast: defaultForecast(),
@@ -253,6 +255,18 @@ export function validateRecord(store, r) {
       break;
     case 'attachments':
       break;
+    case 'payslips':
+      req(r.kind === 'salary' || r.kind === 'bonus', '明細の種別が不正');
+      req(isValidYm(r.month), '明細の年月が不正');
+      req(isValidDate(r.payDate), '支給日が不正');
+      req(isInt(r.gross) && r.gross >= 0, '総支給額が不正');
+      req(isInt(r.net), '差引支給額が不正');
+      req(Array.isArray(r.deductions) && r.deductions.length <= 100
+        && r.deductions.every((d) => d && isStr(d.name, 40) && d.name.length > 0 && isInt(d.amount)), '控除項目が不正');
+      req(isOptStr(r.payMemo, 4000) && isOptStr(r.memo, 2000), '文字列項目が不正');
+      req(r.accountId == null || isId(r.accountId), '入金口座が不正');
+      req(r.txId == null || isId(r.txId), '連携取引が不正');
+      break;
     default:
       e.push(`未知のストア: ${store}`);
   }
@@ -272,13 +286,15 @@ export function validateReferences(data) {
     if (errors.length > 50) break;
   }
   for (const v of data.valuations ?? []) if (!acc.has(v.accountId)) errors.push(`評価額記録 ${v.date} の口座が存在しません`);
+  for (const p of data.payslips ?? []) if (p.accountId && !acc.has(p.accountId)) errors.push(`給与明細 ${p.month} の入金口座が存在しません`);
   return errors;
 }
 
 // ---- マイグレーション -------------------------------------------------------
 // MIGRATIONS[n] は schemaVersion n → n+1 への変換。data は { accounts:[], ..., meta:{} } 形式。
 export const MIGRATIONS = {
-  // 例: 1: (data) => { for (const t of data.transactions) t.newField ??= null; return data; },
+  // 1 → 2（v0.3.0）: 給与明細ストアを追加。既存データは変更しない
+  1: (data) => ({ ...data, payslips: data.payslips ?? [] }),
 };
 
 export function migrateData(data, fromVersion) {

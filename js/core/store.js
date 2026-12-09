@@ -184,13 +184,13 @@ export class Store {
 
   /** 全データを置き換える（バックアップ復元）。data は検証済みであること。 */
   async replaceAll(data, { keepUndo = false } = {}) {
-    await this.backend.clear();
     const ops = [];
     for (const s of STORES) for (const r of data[s] ?? []) ops.push({ store: s, put: r });
     const meta = { ...(data.meta ?? {}), schemaVersion: DATA_SCHEMA_VERSION };
     if (!meta.settings) meta.settings = defaultSettings();
     for (const [key, value] of Object.entries(meta)) ops.push({ store: 'meta', put: { key, value } });
-    await this.backend.apply(ops);
+    // 消去と書き込みを 1 トランザクションで行う（途中で失敗しても元のデータが残る）
+    await this.backend.apply(ops, { clear: true });
     for (const s of STORES) this.data[s].clear();
     this.meta.clear();
     this.applyToMemory(ops);

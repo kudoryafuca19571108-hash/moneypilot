@@ -1,0 +1,7 @@
+{
+  "name": "pdfjs-dist",
+  "version": "6.5.438",
+  "license": "Apache-2.0",
+  "integrity": "sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==",
+  "files": "build/pdf.min.mjs, build/pdf.worker.min.mjs, cmaps/*.bcmap, LICENSE"
+}

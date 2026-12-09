@@ -50,6 +50,8 @@ public class MainActivity extends Activity {
         Map<String, String> m = new HashMap<>();
         m.put("html", "text/html");
         m.put("js", "text/javascript");
+        m.put("mjs", "text/javascript");
+        m.put("bcmap", "application/octet-stream");
         m.put("css", "text/css");
         m.put("json", "application/json");
         m.put("webmanifest", "application/manifest+json");

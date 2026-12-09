@@ -4,12 +4,15 @@
 import { STORES } from './schema.js';
 
 export const DB_NAME = 'moneypilot';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
+
+// DB_VERSION 1 で作成したストア（以後のバージョンで追加したストアは upgrade() の各段階で作る）
+const STORES_V1 = STORES.slice(0, STORES.indexOf('attachments') + 1);
 
 function upgrade(db, oldVersion, tx) {
   if (oldVersion < 1) {
     db.createObjectStore('meta', { keyPath: 'key' });
-    for (const s of STORES) {
+    for (const s of STORES_V1) {
       const os = db.createObjectStore(s, { keyPath: 'id' });
       if (s === 'transactions') {
         os.createIndex('date', 'date');
@@ -19,7 +22,10 @@ function upgrade(db, oldVersion, tx) {
       if (s === 'dividends') os.createIndex('date', 'date');
     }
   }
-  // if (oldVersion < 2) { ... 新しいストアやインデックスの追加 ... }
+  if (oldVersion < 2) {
+    db.createObjectStore('payslips', { keyPath: 'id' }); // 給与明細（v0.3.0）
+  }
+  // if (oldVersion < 3) { ... 新しいストアやインデックスの追加 ... }
   void tx;
 }
 
@@ -55,15 +61,19 @@ export class IdbBackend {
     return out;
   }
 
-  /** ops: [{store, put}|{store, del}] を 1 トランザクションで適用（全部成功か全部失敗）。 */
-  apply(ops) {
-    if (!ops.length) return Promise.resolve();
-    const names = [...new Set(ops.map((o) => o.store))];
+  /**
+   * ops: [{store, put}|{store, del}] を 1 トランザクションで適用（全部成功か全部失敗）。
+   * clear: true なら同じトランザクションで全ストアを空にしてから適用する（復元・移行用。失敗しても元のデータが残る）
+   */
+  apply(ops, { clear = false } = {}) {
+    if (!ops.length && !clear) return Promise.resolve();
+    const names = clear ? ['meta', ...STORES] : [...new Set(ops.map((o) => o.store))];
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction(names, 'readwrite');
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error ?? new Error('保存が中断されました（ストレージ容量不足の可能性があります）'));
+      if (clear) for (const n of names) tx.objectStore(n).clear();
       for (const o of ops) {
         const os = tx.objectStore(o.store);
         if (o.put) os.put(o.put);
@@ -96,8 +106,9 @@ export class MemoryBackend {
     for (const [k, m] of Object.entries(this.data)) out[k] = [...m.values()].map((v) => structuredClone(v));
     return out;
   }
-  async apply(ops) {
+  async apply(ops, { clear = false } = {}) {
     if (this.failNext) { this.failNext = false; throw new Error('simulated failure'); }
+    if (clear) for (const m of Object.values(this.data)) m.clear();
     for (const o of ops) {
       const key = o.store === 'meta' ? (o.put ? o.put.key : o.del) : (o.put ? o.put.id : o.del);
       if (o.put) this.data[o.store].set(key, structuredClone(o.put));

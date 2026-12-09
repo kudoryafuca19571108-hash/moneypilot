@@ -10,5 +10,6 @@
 - 既存の機能・保存形式（IndexedDB `moneypilot`、バックアップ形式 `moneypilot-backup`）を壊さない。データ形式の変更は `DATA_SCHEMA_VERSION` + `MIGRATIONS`（js/core/schema.js）、ストア追加は `DB_VERSION`（js/core/db.js）。
 - 金額は整数円、日付は `YYYY-MM-DD`。計算は js/core/ の純粋関数に置き、ユニットテストを書く。
 - 新しい JS ファイルは sw.js の `ASSETS` に追加。
+- 同梱ライブラリは pdf.js のみ（`vendor/pdfjs`）。直接編集しない。更新は README 5.6（`node tools/update-pdfjs.mjs <版>` → 差分確認 → `npm test`）。ライブラリの追加は README 5 章に必要性と残存リスクを書いてから。
 - テスト: `node tools/check.mjs` → `npm run test:unit` → `npm run test:e2e`（Playwright Chromium）。
 - バージョン: package.json・js/version.js・sw.js の CACHE・README の「バージョン:」を揃える。更新履歴は docs/CHANGELOG.md。

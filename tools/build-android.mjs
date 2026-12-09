@@ -49,7 +49,7 @@ console.log(`MoneyPilot ${version}（versionCode ${versionCode}）/ build-tools 
 // 1. 画面一式（GitHub Pages と同じアプリ本体。Service Worker は使わないので含めない）
 step('assets/www に画面を配置');
 const www = path.join(BUILD, 'assets', 'www');
-for (const f of ['index.html', 'manifest.webmanifest', 'css', 'js', 'icons']) fs.cpSync(path.join(ROOT, f), path.join(www, f), { recursive: true });
+for (const f of ['index.html', 'manifest.webmanifest', 'css', 'js', 'icons', 'vendor']) fs.cpSync(path.join(ROOT, f), path.join(www, f), { recursive: true });
 
 // 2. リソースのコンパイルとリンク
 step('aapt2 compile / link');

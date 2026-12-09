@@ -1,8 +1,9 @@
 // 画面から呼ぶ操作（保存・削除・連携・バックアップ等）。データの整合性に関わる処理はここに集約する。
 
 import { newId } from './core/ids.js';
-import { today as todayFn, ymOf } from './core/dates.js';
-import { ACCOUNT_TYPES, ACCOUNT_GROUP_LABEL, CAT_DIVIDEND, CAT_BONUS, TX_TYPE_LABEL } from './core/schema.js';
+import { today as todayFn, ymOf, diffDays } from './core/dates.js';
+import { ACCOUNT_TYPES, ACCOUNT_GROUP_LABEL, CAT_DIVIDEND, CAT_BONUS, CAT_SALARY, TX_TYPE_LABEL } from './core/schema.js';
+import { PAYSLIP_KINDS, sumDeductions } from './core/payslip.js';
 import { generateDue } from './core/recurring.js';
 import { buildBackup, backupFileName, encryptBackup } from './core/backup.js';
 import { toCSV } from './core/csv.js';
@@ -80,6 +81,10 @@ export async function deleteTransactions(ids) {
     if (t.linkId?.kind === 'bonus') {
       const b = app.store.get('bonuses', t.linkId.id);
       if (b) ops.push({ store: 'bonuses', put: { ...b, txId: null } });
+    }
+    if (t.linkId?.kind === 'payslip') {
+      const p = app.store.get('payslips', t.linkId.id);
+      if (p) ops.push({ store: 'payslips', put: { ...p, txId: null, txAdopted: false } });
     }
   }
   await app.store.commit(ops, { label: '取引の削除' });
@@ -162,6 +167,76 @@ export async function deleteBonus(id) {
   if (b?.txId && app.store.get('transactions', b.txId)) ops.push({ store: 'transactions', del: b.txId });
   await app.store.commit(ops, { label: 'ボーナスの削除' });
   toast('ボーナスを削除しました', { action: undoAction });
+}
+
+// ---- 給与明細 ⇔ 収入取引の連携 ----------------------------------------------
+// 明細が正。家計簿（収支）へは差引支給額（振込額）で収入取引を1件だけ連携し、二重計上を防ぐ。
+// すでに同じ給与の取引（CSV 取り込み・定期取引・手入力）がある場合は、それを紐付けて使う（txAdopted）。
+
+const payslipCategory = (kind) => {
+  const id = kind === 'bonus' ? CAT_BONUS : CAT_SALARY;
+  return app.store.get('categories', id) ? id : null;
+};
+
+/** 紐付け候補: 連携していない収入取引で、支給日の前後 7 日・給与（賞与）カテゴリ、金額が近いものを優先 */
+export function payslipTxCandidates(p) {
+  const cat = payslipCategory(p.kind);
+  const nameRe = p.kind === 'bonus' ? /賞与|ボーナス/ : /給与|給料/;
+  return txs()
+    .filter((t) => t.type === 'income' && !t.linkId && Math.abs(diffDays(t.date, p.payDate)) <= 7
+      && ((cat && t.categoryId === cat) || nameRe.test(`${t.payee ?? ''}${t.memo ?? ''}`)))
+    .sort((a, b) => Math.abs(a.amount - p.net) - Math.abs(b.amount - p.net) || Math.abs(diffDays(a.date, p.payDate)) - Math.abs(diffDays(b.date, p.payDate)));
+}
+
+/**
+ * @param p 明細
+ * @param {{ link: boolean, adoptTxId?: string }} opts link: 収支に連携する / adoptTxId: 紐付ける既存の取引
+ */
+export async function savePayslip(p, { link, adoptTxId = null }) {
+  const ops = [];
+  const prev = app.store.get('payslips', p.id);
+  let txId = prev?.txId ?? null;
+  let txAdopted = prev?.txAdopted ?? false;
+  if (link && p.accountId && p.net !== 0) {
+    if (adoptTxId && !txId) { txId = adoptTxId; txAdopted = true; }
+    const existing = txId ? app.store.get('transactions', txId) : null;
+    if (!existing) { txId = newId('tx'); txAdopted = false; }
+    const label = PAYSLIP_KINDS[p.kind];
+    ops.push({ store: 'transactions', put: {
+      ...(existing ?? {}), id: txId, date: p.payDate, type: 'income', amount: p.net, categoryId: existing?.categoryId ?? payslipCategory(p.kind),
+      accountId: p.accountId, toAccountId: null, payee: existing?.payee || label, memo: `${label}（総支給 ${p.gross.toLocaleString()}円 / 控除 ${sumDeductions(p.deductions).toLocaleString()}円）`,
+      paymentMethod: existing?.paymentMethod ?? '振込', excluded: existing?.excluded ?? false, tags: existing?.tags ?? [],
+      source: existing?.source ?? { kind: 'payslip', ref: null }, linkId: { kind: 'payslip', id: p.id },
+    } });
+  } else if (txId) {
+    const t = app.store.get('transactions', txId);
+    if (t) {
+      // 既存の取引を紐付けていた場合は取引を残して紐付けだけ外す。明細から作った取引は削除する
+      if (txAdopted) { const { linkId, ...rest } = t; void linkId; ops.push({ store: 'transactions', put: rest }); } else ops.push({ store: 'transactions', del: txId });
+    }
+    txId = null;
+    txAdopted = false;
+  }
+  ops.push({ store: 'payslips', put: { ...p, txId, txAdopted } });
+  await app.store.commit(ops, { label: prev ? '給与明細の編集' : '給与明細の登録' });
+  toast(prev ? '給与明細を更新しました' : '給与明細を登録しました', { action: undoAction });
+}
+
+export async function deletePayslip(id) {
+  const p = app.store.get('payslips', id);
+  const ops = [{ store: 'payslips', del: id }];
+  const t = p?.txId ? app.store.get('transactions', p.txId) : null;
+  if (t) {
+    if (p.txAdopted) { const { linkId, ...rest } = t; void linkId; ops.push({ store: 'transactions', put: rest }); } else ops.push({ store: 'transactions', del: t.id });
+  }
+  await app.store.commit(ops, { label: '給与明細の削除' });
+  toast(p?.txAdopted ? '給与明細を削除しました（紐付けていた取引は残しています）' : '給与明細を削除しました', { action: undoAction });
+}
+
+/** 給与明細 PDF の項目名の分類を記憶する（次回から自動で分類） */
+export async function rememberPayslipLabels(map) {
+  const cur = app.store.settings.payslipLabels ?? {};
+  await app.store.updateSettings({ payslipLabels: { ...cur, ...map } });
 }
 
 // ---- バックアップ・エクスポート ---------------------------------------------

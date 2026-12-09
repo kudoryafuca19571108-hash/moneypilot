@@ -81,7 +81,8 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 | bonuses | title, payDate, plannedGross, plannedNet, actualGross, actualNet, accountId, allocations[{key,label,planned,actual}], txId |
 | rules | pattern, match(contains/startsWith/equals), type, categoryId, priority |
 | attachments | 予約（Phase 4: レシート画像など） |
-| meta | schemaVersion, settings, createdAt, lastBackupAt |
+| payslips | kind('salary'\|'bonus'), month('YYYY-MM' 明細の年月), payDate, gross(総支給額), payMemo(支給内訳のメモ), deductions[{name, amount}](控除。名前は明細の表記), net(差引支給額), accountId, txId(連携取引), txAdopted(既存取引を紐付けた場合 true。明細削除時は取引を残す), memo。v0.3.0（スキーマ 2・DB バージョン 2）で追加 |
+| meta | schemaVersion, settings（payslipLabels: 給与明細 PDF の項目名 → 分類の学習結果 を含む）, createdAt, lastBackupAt |
 
 ## 3. 計算ルール
 

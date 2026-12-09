@@ -444,6 +444,20 @@ select.input { appearance: auto; }
 .banner { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 14px; margin: 8px 14px 0; border-radius: 10px; font-size: 13.5px; flex-wrap: wrap; }
 .banner-info { background: var(--info-bg); }
 
+/* 給与明細 */
+.table .row-sub th, .table .row-sub td { color: var(--text-2); }
+.table .row-warn th { color: var(--warn); }
+.table-matrix tbody th, .table-matrix thead th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.table-review select { min-width: 110px; }
+.input-small { padding: 4px 8px; min-height: 32px; font-size: 13px; }
+.check-list { list-style: none; margin: 4px 0 10px; padding: 0; font-size: 13px; }
+.check-list li { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.deduction-rows { display: grid; gap: 6px; }
+.deduction-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.deduction-group { white-space: nowrap; }
+@media (max-width: 639px) { .deduction-row { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; } .deduction-group { display: none; } }
+.pdf-text { max-height: 240px; overflow: auto; background: var(--surface-2, transparent); padding: 6px; border-radius: 6px; }
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 @media print { .sidebar, .bottom-nav, .toast-root, .page-actions, .form-actions { display: none !important; } .main { padding: 0; } .card { break-inside: avoid; box-shadow: none; } }
 @media (forced-colors: active) { .bar, .slice, .progress-bar, .hbar { forced-color-adjust: none; } }

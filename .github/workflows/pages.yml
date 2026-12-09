@@ -34,7 +34,7 @@ jobs:
       - name: 公開ファイルを集める（アプリ本体のみ）
         run: |
           mkdir _site
-          cp -r index.html manifest.webmanifest sw.js css js icons _site/
+          cp -r index.html manifest.webmanifest sw.js css js icons vendor _site/
           touch _site/.nojekyll
           find _site -type f | sort
       - uses: actions/configure-pages@v5

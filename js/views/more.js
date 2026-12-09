@@ -7,6 +7,7 @@ const ITEMS = [
   ['予算', 'budget', 'target', '月間・年間予算と着地予測'],
   ['配当金', 'dividends', 'coins', '配当金の記録・目標'],
   ['ボーナス', 'bonus', 'gift', '賞与の配分計画と実績'],
+  ['給与明細', 'payslips', 'file', '明細 PDF の読み取り・控除の内訳'],
   ['シミュレーション', 'forecast', 'trend', '将来資産の試算'],
   ['分析', 'reports', 'chart', '月次・年次の家計分析'],
   ['口座管理', 'accounts', 'bank', '口座・カード・ローン'],

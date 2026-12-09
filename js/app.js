@@ -25,20 +25,21 @@ import recurring from './views/recurring.js';
 import templates from './views/templates.js';
 import rules from './views/rules.js';
 import importView from './views/import.js';
+import payslips from './views/payslips.js';
 
 const ROUTES = {
-  home: dashboard, tx: transactions, entry, assets, more, budget, dividends, bonus, forecast, reports,
+  home: dashboard, tx: transactions, entry, assets, more, budget, dividends, bonus, payslips, forecast, reports,
   settings, accounts, categories, recurring, templates, rules, import: importView,
 };
 
 // サイドバー（PC・iPad 横）とボトムナビ（スマホ）
 const SIDE = [
   ['home', 'ホーム', 'home'], ['tx', '収支', 'list'], ['entry', '入力', 'plus'], ['assets', '資産', 'wallet'],
-  ['budget', '予算', 'target'], ['dividends', '配当金', 'coins'], ['bonus', 'ボーナス', 'gift'],
+  ['budget', '予算', 'target'], ['dividends', '配当金', 'coins'], ['bonus', 'ボーナス', 'gift'], ['payslips', '給与明細', 'file'],
   ['forecast', 'シミュレーション', 'trend'], ['reports', '分析', 'chart'], ['settings', '設定', 'settings'],
 ];
 const BOTTOM = [['home', 'ホーム', 'home'], ['tx', '収支', 'list'], ['entry', '入力', 'plus'], ['assets', '資産', 'wallet'], ['more', 'その他', 'grid']];
-const MORE_ROUTES = new Set(['more', 'budget', 'dividends', 'bonus', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import']);
+const MORE_ROUTES = new Set(['more', 'budget', 'dividends', 'bonus', 'payslips', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import']);
 
 let current = { name: null, params: null, view: null };
 

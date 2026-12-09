@@ -8,6 +8,7 @@ import path from 'node:path';
 import { chromium } from '../../tools/pw.mjs';
 import { createServer } from '../../tools/serve.mjs';
 import { makeDemo } from '../fixtures/make-demo.mjs';
+import { makePayslipPdf } from '../fixtures/make-payslip-pdf.mjs';
 
 const PORT = 8190 + Math.floor(Math.random() * 500);
 const BASE = `http://localhost:${PORT}/`;
@@ -96,7 +97,7 @@ async function restoreDemo(page) {
 test('全画面が表示でき、コンソールエラー・CSP 違反・外部通信がない', async () => {
   const { ctx, page, check } = await open();
   await restoreDemo(page);
-  const routes = ['home', 'tx', 'entry', 'assets', 'more', 'budget', 'dividends', 'bonus', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import', 'accounts?new=1', 'recurring?new=1', 'accounts?id=acc_card', 'recurring?id=rec_1'];
+  const routes = ['home', 'tx', 'entry', 'assets', 'more', 'budget', 'dividends', 'bonus', 'payslips', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import', 'accounts?new=1', 'recurring?new=1', 'accounts?id=acc_card', 'recurring?id=rec_1'];
   for (const r of routes) {
     await go(page, `#/${r}`);
     assert.equal(await page.locator('.error-card').count(), 0, `error on ${r}`);
@@ -303,6 +304,150 @@ test('配当金を収支に連携: 収入は1件だけ、配当削除で取引�
   await ctx.close();
 });
 
+test('給与明細 PDF: 読み取り → 確認 → 登録、既存の給与取引に紐付けて二重計上しない', async () => {
+  const { ctx, page, check } = await open();
+  const pdf = path.join(TMP, 'payslip-202612.pdf');
+  fs.writeFileSync(pdf, makePayslipPdf({ layout: 'grid', month: '2026-12', payDate: '2026-12-05' }));
+  await addTx(page, { type: 'income', amount: 291000, payee: '給与振込' }); // 先に手入力（または CSV 取り込み）していた給与
+  await go(page, '#/payslips');
+  const importPdf = async () => {
+    const fc = page.waitForEvent('filechooser');
+    await page.click('#btn-payslip-pdf');
+    await (await fc).setFiles(pdf);
+    await page.waitForSelector('.table-review', { timeout: 15000 });
+  };
+  await importPdf();
+  const review = page.locator('.sheet').last();
+  assert.equal(await review.locator('.check-list .tone-warn').count(), 0, await review.locator('.check-list').innerText());
+  assert.equal(await review.locator('.check-list .tone-pos').count(), 3);
+  assert.equal(await review.locator('input[type=month]').inputValue(), '2026-12');
+  assert.equal(await review.locator('input[type=date]').inputValue(), '2026-12-05');
+  await review.getByRole('button', { name: '次へ（内容を確認）' }).click();
+  await page.waitForSelector('#payslip-net');
+  await waitText(page.locator('#payslip-deduction-total'), /106,258/);
+  assert.equal(await page.locator('#payslip-net').inputValue(), '291,760');
+  assert.equal(await page.locator('.deduction-row').count(), 8);
+  await page.locator('.sheet').last().getByRole('button', { name: '保存' }).click();
+  const adopt = page.locator('.sheet').last();
+  await waitText(adopt, /同じ給与と思われる取引/);
+  await adopt.getByRole('button', { name: '紐付ける' }).click();
+  await waitText(page.locator('.page-payslips .kpi-row'), /¥398,018/);
+  await waitText(page.locator('.page-payslips'), /持株会/);
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1, '取引は1件のまま（紐付け）');
+  await waitText(page.locator('.tx-list'), /¥291,760/);
+
+  // 同じ月をもう一度読み取る → 更新の確認。分類は記憶されているので確認が必要な行はない
+  await go(page, '#/payslips');
+  await importPdf();
+  assert.equal(await page.locator('.table-review .row-warn').count(), 0);
+  await page.locator('.sheet').last().getByRole('button', { name: '次へ（内容を確認）' }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: '更新する' }).click();
+  await page.waitForSelector('#payslip-net');
+  await page.locator('.sheet').last().getByRole('button', { name: '保存' }).click();
+  await page.waitForFunction(() => !document.querySelector('#payslip-net'));
+  assert.equal(await page.locator('.page-payslips .manage-list li').count(), 1);
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+
+  // 明細を削除しても、紐付けた（もともとあった）取引は残る
+  await go(page, '#/payslips');
+  await page.locator('.page-payslips .manage-main').first().click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除', exact: true }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除', exact: true }).click();
+  await waitText(page.locator('#view'), /この年の給与明細はまだありません/);
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  await check();
+  await ctx.close();
+});
+
+test('給与明細: 手入力（前月コピー）で収入取引を1件作成し、削除で取引も削除', async () => {
+  const { ctx, page, check } = await open();
+  await go(page, '#/payslips');
+  await page.click('#btn-payslip-new');
+  const sheet = page.locator('.sheet').last();
+  await sheet.locator('input[type=month]').fill('2026-11');
+  await sheet.locator('input[type=date]').fill('2026-11-25');
+  await page.fill('#payslip-gross', '300000');
+  await sheet.locator('.deduction-row input[list]').first().fill('健康保険');
+  await sheet.locator('.deduction-amount').first().fill('15000');
+  await sheet.getByRole('button', { name: '控除項目を追加' }).click();
+  await sheet.locator('.deduction-row input[list]').nth(1).fill('所得税');
+  await sheet.locator('.deduction-amount').nth(1).fill('7000');
+  await sheet.locator('.deduction-amount').nth(1).blur();
+  await waitText(page.locator('#payslip-deduction-total'), /22,000/);
+  assert.equal(await page.locator('#payslip-net').inputValue(), '278,000');
+  await sheet.getByRole('button', { name: '保存' }).click();
+  await waitText(page.locator('.page-payslips .kpi-row'), /¥278,000/);
+  // 前月コピー: 翌月分の下書きに同じ項目・金額が入る
+  await page.click('#btn-payslip-new');
+  const s2 = page.locator('.sheet').last();
+  assert.equal(await s2.locator('input[type=month]').inputValue(), '2026-12');
+  assert.equal(await s2.locator('input[type=date]').inputValue(), '2026-12-25');
+  assert.equal(await page.locator('#payslip-net').inputValue(), '278,000');
+  await s2.getByRole('button', { name: 'キャンセル' }).click();
+  await go(page, '#/tx?month=2026-11');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  await waitText(page.locator('.tx-list'), /¥278,000/);
+  await go(page, '#/payslips');
+  await page.locator('.page-payslips .manage-main').first().click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除', exact: true }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除', exact: true }).click();
+  await waitText(page.locator('#view'), /この年の給与明細はまだありません/);
+  await go(page, '#/tx?month=2026-11');
+  assert.equal(await page.locator('.tx-row').count(), 0);
+  await check();
+  await ctx.close();
+});
+
+test('v0.2.0 以前のデータ（DB バージョン 1・スキーマ 1）を引き継いで起動し、給与明細を使える', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  await page.clock.setFixedTime(FIXED);
+  const problems = [];
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  page.on('pageerror', (e) => problems.push(e.message));
+  // 同じオリジンの別ファイルを開き、旧バージョンと同じ構成の IndexedDB を作る（アプリはまだ起動していない）
+  await page.goto(`${BASE}manifest.webmanifest`);
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const v1 = ['accounts', 'categories', 'transactions', 'recurring', 'templates', 'budgets', 'valuations', 'holdings', 'dividends', 'bonuses', 'rules', 'attachments'];
+    const r = indexedDB.open('moneypilot', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('meta', { keyPath: 'key' }); for (const n of v1) r.result.createObjectStore(n, { keyPath: 'id' }); };
+    r.onsuccess = () => {
+      const tx = r.result.transaction(['meta', 'accounts', 'transactions'], 'readwrite');
+      tx.objectStore('meta').put({ key: 'schemaVersion', value: 1 });
+      tx.objectStore('meta').put({ key: 'settings', value: { theme: 'system', dividendGoalAnnual: 123000 } });
+      tx.objectStore('accounts').put({ id: 'acc_old', name: '旧メイン銀行', type: 'bank', openingBalance: 500000, openingDate: '2026-01-01', valuation: 'flow' });
+      tx.objectStore('transactions').put({ id: 'tx_old', date: '2026-12-03', type: 'expense', amount: 4321, accountId: 'acc_old', categoryId: null, payee: '旧データの支出' });
+      tx.oncomplete = () => { r.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+    r.onerror = () => reject(r.error);
+  }));
+  await page.goto(`${BASE}#/tx`);
+  await page.waitForSelector('.page-title');
+  await waitText(page.locator('.tx-list'), /旧データの支出/);
+  const info = await page.evaluate(() => new Promise((resolve) => {
+    const r = indexedDB.open('moneypilot');
+    r.onsuccess = () => {
+      const db = r.result;
+      const out = { version: db.version, stores: [...db.objectStoreNames] };
+      db.transaction('meta').objectStore('meta').get('schemaVersion').onsuccess = (e) => { out.schema = e.target.result.value; db.close(); resolve(out); };
+    };
+  }));
+  assert.equal(info.version, 2);
+  assert.equal(info.schema, 2);
+  assert.ok(info.stores.includes('payslips'));
+  await go(page, '#/dividends');
+  await waitText(page.locator('.kpi-row'), /¥123,000/); // 設定も引き継ぐ
+  await go(page, '#/payslips');
+  await page.click('#btn-payslip-new');
+  assert.equal(await page.locator('.sheet select').last().inputValue(), 'acc_old'); // 入金口座の既定は既存の銀行口座
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
 test('予算設定と着地予測、定期取引の自動登録', async () => {
   const { ctx, page, check } = await open();
   await go(page, '#/budget');
@@ -366,7 +511,7 @@ test('Android 版の条件（同梱の画面・Service Worker なし・保存は
   // MainActivity.java と同じく https://appassets.androidplatform.net/ から同梱ファイルだけを返し、他のホストは遮断する
   const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
   const HOST = 'appassets.androidplatform.net';
-  const MIME = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png' };
+  const MIME = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', bcmap: 'application/octet-stream', css: 'text/css', json: 'application/json', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png' };
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'allow' });
   const blocked = [];
   const problems = [];
@@ -376,7 +521,7 @@ test('Android 版の条件（同梱の画面・Service Worker なし・保存は
     const p = u.pathname === '/' ? '/index.html' : u.pathname;
     const top = p.split('/')[1];
     const file = path.join(ROOT, p);
-    if (!['index.html', 'manifest.webmanifest', 'css', 'js', 'icons'].includes(top) || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+    if (!['index.html', 'manifest.webmanifest', 'css', 'js', 'icons', 'vendor'].includes(top) || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
     return route.fulfill({ status: 200, contentType: MIME[p.split('.').pop()], body: fs.readFileSync(file) });
   });
   const page = await ctx.newPage();
@@ -416,6 +561,17 @@ test('Android 版の条件（同梱の画面・Service Worker なし・保存は
   assert.equal(await page.evaluate(() => window.mpHandleBack()), true);
   assert.equal(await page.locator('.overlay').count(), 0);
   assert.equal(await page.evaluate(() => window.mpHandleBack()), false);
+
+  // 給与明細 PDF の読み取り（pdf.js と文字コード表も同梱ファイルから読み込めること）
+  const pdf = path.join(TMP, 'payslip-android.pdf');
+  fs.writeFileSync(pdf, makePayslipPdf({ layout: 'list' }));
+  await go(page, '#/payslips');
+  const fc = page.waitForEvent('filechooser');
+  await page.click('#btn-payslip-pdf');
+  await (await fc).setFiles(pdf);
+  await page.waitForSelector('.table-review', { timeout: 15000 });
+  assert.equal(await page.locator('.check-list .tone-warn').count(), 0);
+  await page.locator('.sheet').last().getByRole('button', { name: 'キャンセル' }).click();
 
   assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), 0, 'Service Worker を登録しない');
   assert.deepEqual(blocked, [], `アプリ外への通信: ${blocked.join(', ')}`);

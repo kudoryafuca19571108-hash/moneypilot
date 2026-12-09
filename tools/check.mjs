@@ -4,8 +4,10 @@
 //  - index.html に CSP があり、インラインスクリプト・インラインスタイルがない
 //  - Service Worker のキャッシュ対象とファイルが一致、バージョン表記が一致
 //  - 未使用の import がない
+//  - 同梱ライブラリ（vendor/pdfjs）が SHA256SUMS と一致し、余分なファイルがない
 //  - Android 版: 権限（INTERNET 等）を宣言せず、OS の自動バックアップと平文通信を無効にしている
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -48,6 +50,20 @@ const ver = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/APP
 const cache = sw.match(/CACHE = 'moneypilot-v([^']+)'/)?.[1];
 const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').match(/バージョン[:：]\s*v?([\d.]+)/)?.[1];
 if (new Set([pkg, ver, cache, readme]).size !== 1) errors.push(`バージョン不一致: package.json=${pkg} version.js=${ver} sw.js=${cache} README=${readme}`);
+
+// 同梱ライブラリ: 取り込んだ時点から改ざん・差し替えがないこと（更新は tools/update-pdfjs.mjs で）
+{
+  const dir = path.join(ROOT, 'vendor/pdfjs');
+  const sums = new Map(fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8').trim().split('\n').map((l) => { const [h, f] = l.split(/\s+/); return [f, h]; }));
+  const files = walk(dir).map((f) => path.relative(dir, f).split(path.sep).join('/')).filter((f) => f !== 'SHA256SUMS');
+  for (const f of files) {
+    const h = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex');
+    if (!sums.has(f)) errors.push(`vendor/pdfjs/${f}: SHA256SUMS にないファイル`);
+    else if (sums.get(f) !== h) errors.push(`vendor/pdfjs/${f}: ハッシュ不一致（改ざん・差し替えの可能性）`);
+  }
+  for (const f of sums.keys()) if (!files.includes(f)) errors.push(`vendor/pdfjs/${f}: ファイルがありません`);
+  for (const f of ['vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs']) if (!assets.includes(f)) errors.push(`sw.js: キャッシュ対象に ${f} がありません`);
+}
 
 // Android 版（APK）: 端末の外へ通信できないこと
 const manifest = fs.readFileSync(path.join(ROOT, 'android/AndroidManifest.xml'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
