@@ -31,7 +31,8 @@ test.after(async () => {
 async function open({ mobile = true, clock = true, sw = false } = {}) {
   const ctx = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 }, acceptDownloads: true, serviceWorkers: sw ? 'allow' : 'block' });
   const page = await ctx.newPage();
-  if (clock) await page.clock.install({ time: FIXED });
+  // Date だけを固定（タイマー・requestAnimationFrame は実時間のまま）
+  if (clock) await page.clock.setFixedTime(FIXED);
   const problems = [];
   const external = [];
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });

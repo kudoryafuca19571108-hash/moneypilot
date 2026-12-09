@@ -15,4 +15,4 @@
 
 - `node tools/check.mjs`: OK
 - `npm run test:unit`: 20/20 pass
-- `npm run test:e2e`（Playwright 1.63 / Chromium、スマホ 390×844 と PC 1280×900）: 11/11 pass
+- `npm run test:e2e`（Playwright 1.63 / Chromium、スマホ 390×844 と PC 1280×900、TZ=UTC と Asia/Tokyo）: 11/11 pass
