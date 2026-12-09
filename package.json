@@ -1,6 +1,6 @@
 {
   "name": "moneypilot",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "MoneyPilot – お金の流れを、未来への航路に。ローカルファーストの家計・資産管理 PWA",
   "type": "module",

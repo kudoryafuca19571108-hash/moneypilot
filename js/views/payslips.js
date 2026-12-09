@@ -27,7 +27,7 @@ function render() {
   const root = h('div', { class: 'page page-payslips' }, pageHeader('給与明細', {
     back: '#/more',
     actions: [
-      h('button', { type: 'button', class: 'btn btn-small btn-primary', id: 'btn-payslip-pdf', onclick: importPdf }, icon('upload', { size: 16 }), 'PDF 読み取り'),
+      h('button', { type: 'button', class: 'btn btn-small btn-primary', id: 'btn-payslip-pdf', onclick: () => importPdf() }, icon('upload', { size: 16 }), 'PDF 読み取り'),
       h('button', { type: 'button', class: 'btn btn-small', id: 'btn-payslip-new', onclick: () => edit(draftFromPrevious(sortedSlips().find((p) => p.kind === 'salary'), app.today())) }, icon('plus', { size: 16 }), '手入力'),
     ],
   }));
@@ -87,7 +87,15 @@ const note = () => h('p', { class: 'small muted' },
   + '「収支に計上」をオンにすると、差引支給額（振込額）で収入取引を1件だけ作成します（すでに同じ給与の取引があれば、それと紐付けます）。');
 
 // ---- PDF の読み取り --------------------------------------------------------
-async function importPdf() {
+/**
+ * 明細 PDF の読み取り → 確認 → 登録。
+ * ctx（ほかの画面から呼ぶとき）: { kind: 種別を固定, resolveBonus(rec): 反映するボーナス記録を返す（賞与のみ）, accountId: 入金口座の既定値 }
+ */
+export async function importPayslipPdf(ctx = {}) {
+  return importPdf(ctx);
+}
+
+async function importPdf(ctx = {}) {
   const file = await pickFile('.pdf,application/pdf');
   if (!file) return;
   if (file.size > 20 * 1024 * 1024) { toast('ファイルが大きすぎます（20MB まで）', { type: 'error' }); return; }
@@ -114,6 +122,11 @@ async function importPdf() {
   const hint = hintFromFileName(file.name);
   if (!parsed.template && hint.kind) parsed.kind = hint.kind;
   parsed.month ??= hint.month;
+  // 呼び出し元が種別を決めている場合（ボーナス画面 → 賞与）。書式の種別と違えば注意を出す
+  const kindWarn = ctx.kind && parsed.kind !== ctx.kind
+    ? `この PDF は${PAYSLIP_KINDS[parsed.kind]}明細${parsed.template ? `の書式「${parsed.template.name}」` : ''}と判定されました。${PAYSLIP_KINDS[ctx.kind]}明細か確認してください。`
+    : '';
+  if (ctx.kind) parsed.kind = ctx.kind;
   // 支給日が PDF にない書式は、同じ種別の前回の支給日（日）から推定
   let payDateHint = '';
   if (!parsed.payDate && parsed.month) {
@@ -124,11 +137,11 @@ async function importPdf() {
       payDateHint = `PDF に支給日がないため、前回（${Number(prev.payDate.slice(8))}日）から推定しました`;
     } else payDateHint = 'PDF に支給日がありません。入力してください（次回からは前回の日付で推定します）';
   }
-  review(parsed, { payDateHint });
+  review(parsed, { payDateHint, ctx, kindWarn });
 }
 
 /** 読み取り結果の確認。項目ごとに分類と項目名を直し、検算を見ながら確定する */
-function review(parsed, { payDateHint = '' } = {}) {
+function review(parsed, { payDateHint = '', ctx = {}, kindWarn = '' } = {}) {
   const pairs = parsed.pairs.map((p) => ({ ...p }));
   const tplMode = !!parsed.template;
   const checksBox = h('ul', { class: 'check-list' });
@@ -166,8 +179,9 @@ function review(parsed, { payDateHint = '' } = {}) {
   }
   const body = h('div', null,
     tplMode && h('p', { class: 'small tone-pos' }, icon('check', { size: 16 }), ` 書式「${parsed.template.name}」で読み取りました`),
+    kindWarn && h('p', { class: 'small tone-warn', id: 'payslip-kind-warn' }, icon('alert', { size: 16 }), ` ${kindWarn}`),
     h('div', { class: 'grid-3' },
-      field('種別', segmented(Object.entries(PAYSLIP_KINDS).map(([value, label]) => ({ value, label })), kind.v, (v) => { kind.v = v; }, { name: '明細の種別' })),
+      field('種別', kindControl(kind, ctx)),
       field('明細の年月', month), field('支給日', payDate, { hint: payDateHint || (parsed.payDate ? '' : '読み取れませんでした。入力してください') })),
     setup
       ? h('p', { class: 'small tone-warn' }, 'この PDF は項目名を文字として読み取れませんでした（項目名が画像として印刷されている書式）。PDF を別のアプリで開いて見比べながら、必要な金額に分類と項目名を付けてください。「書式に記憶」をオンにすると、次回から同じ書式は自動で読み取ります。')
@@ -204,7 +218,7 @@ function review(parsed, { payDateHint = '' } = {}) {
           if (!(await confirmDialog(`${slipTitle(same)}の明細はすでに登録されています。読み取った内容で更新しますか？`, { confirmText: '更新する' }))) return false;
           draft = { ...same, ...draft };
         }
-        setTimeout(() => edit(draft), 0);
+        setTimeout(() => edit(draft, ctx), 0);
         return true;
       } },
     ],
@@ -254,10 +268,16 @@ function defaultAccount() {
   return acc.find((a) => a.type === 'bank')?.id ?? acc.find((a) => ACCOUNT_TYPES[a.type]?.group === 'cash')?.id ?? null;
 }
 
-function edit(p0) {
+/** 種別の選択。呼び出し元が種別を固定しているときは表示だけ */
+function kindControl(kind, ctx) {
+  if (ctx.kind) return h('p', { class: 'strong' }, PAYSLIP_KINDS[ctx.kind]);
+  return segmented(Object.entries(PAYSLIP_KINDS).map(([value, label]) => ({ value, label })), kind.v, (v) => { kind.v = v; }, { name: '明細の種別' });
+}
+
+function edit(p0, ctx = {}) {
   const isNew = !p0.id || !app.store.get('payslips', p0.id);
   const p = { id: p0.id ?? newId('pay'), txId: null, ...structuredClone(p0) };
-  p.accountId ??= defaultAccount();
+  p.accountId ??= ctx.accountId ?? defaultAccount();
   const kind = { v: p.kind ?? 'salary' };
   const month = h('input', { class: 'input', type: 'month', value: p.month ?? '' });
   const payDate = h('input', { class: 'input', type: 'date', value: p.payDate ?? '' });
@@ -306,9 +326,10 @@ function edit(p0) {
   let link = isNew ? true : !!p.txId;
   recalc();
 
-  openSheet(isNew ? '給与明細を登録' : `${slipTitle(p)}の明細`, h('div', { class: 'payslip-form' },
+  openSheet(isNew ? `${ctx.kind ? PAYSLIP_KINDS[ctx.kind] : '給与'}明細を登録` : `${slipTitle(p)}の明細`, h('div', { class: 'payslip-form' },
+    ctx.resolveBonus && h('p', { class: 'small tone-pos', id: 'payslip-bonus-note' }, icon('check', { size: 16 }), ' 保存すると、ボーナスの実績（額面・手取り・支給日・入金口座）にも反映します。収入取引は明細の 1 件だけです。'),
     h('div', { class: 'grid-3' },
-      field('種別', segmented(Object.entries(PAYSLIP_KINDS).map(([value, label]) => ({ value, label })), kind.v, (v) => { kind.v = v; }, { name: '明細の種別' })),
+      field('種別', kindControl(kind, ctx)),
       field('明細の年月', month), field('支給日', payDate)),
     h('div', { class: 'grid-2' }, field('総支給額', gross), field('入金口座', acc)),
     field('支給の内訳（メモ）', payMemo),
@@ -344,7 +365,7 @@ function edit(p0) {
           })) adoptTxId = cand.id;
         }
         try {
-          await savePayslip(rec, { link, adoptTxId });
+          await savePayslip(rec, { link, adoptTxId, bonus: ctx.resolveBonus?.(rec) ?? null });
         } catch (e) { toast(e.message, { type: 'error' }); return false; }
         st.year = Number(rec.payDate.slice(0, 4));
         return true;

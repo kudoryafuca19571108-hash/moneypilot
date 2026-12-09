@@ -252,6 +252,7 @@ export function validateRecord(store, r) {
       req(isStr(r.title, 80), '名称が不正');
       req(isValidDate(r.payDate), '支給日が不正');
       req(Array.isArray(r.allocations), '配分が不正');
+      req(r.payslipId == null || isId(r.payslipId), '賞与明細の参照が不正');
       break;
     case 'rules':
       req(isStr(r.pattern, 100) && r.pattern.length > 0, 'パターンが不正');

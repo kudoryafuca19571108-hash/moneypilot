@@ -190,13 +190,17 @@ export function payslipTxCandidates(p) {
 
 /**
  * @param p 明細
- * @param {{ link: boolean, adoptTxId?: string }} opts link: 収支に連携する / adoptTxId: 紐付ける既存の取引
+ * @param {{ link: boolean, adoptTxId?: string, bonus?: object }} opts link: 収支に連携する / adoptTxId: 紐付ける既存の取引 /
+ *   bonus: 反映するボーナス記録（賞与明細のみ）。実績（額面・手取り・支給日・入金口座）を明細の値にし、収入取引は明細側の 1 件に一本化する
  */
-export async function savePayslip(p, { link, adoptTxId = null }) {
+export async function savePayslip(p, { link, adoptTxId = null, bonus = null }) {
   const ops = [];
   const prev = app.store.get('payslips', p.id);
   let txId = prev?.txId ?? null;
   let txAdopted = prev?.txAdopted ?? false;
+  // ボーナス記録が自分で収入取引を作っていた場合は、それを明細の取引として引き継ぐ（二重計上を防ぐ）
+  const bonusTx = bonus?.txId && app.store.get('transactions', bonus.txId) ? bonus.txId : null;
+  if (bonusTx && link && p.accountId && p.net !== 0 && !txId && !adoptTxId) { txId = bonusTx; txAdopted = false; }
   if (link && p.accountId && p.net !== 0) {
     if (adoptTxId && !txId) { txId = adoptTxId; txAdopted = true; }
     const existing = txId ? app.store.get('transactions', txId) : null;
@@ -218,8 +222,12 @@ export async function savePayslip(p, { link, adoptTxId = null }) {
     txAdopted = false;
   }
   ops.push({ store: 'payslips', put: { ...p, txId, txAdopted } });
-  await app.store.commit(ops, { label: prev ? '給与明細の編集' : '給与明細の登録' });
-  toast(prev ? '給与明細を更新しました' : '給与明細を登録しました', { action: undoAction });
+  if (bonus) {
+    if (bonusTx && bonusTx !== txId) ops.push({ store: 'transactions', del: bonusTx });
+    ops.push({ store: 'bonuses', put: { ...bonus, actualGross: p.gross, actualNet: p.net, payDate: p.payDate, accountId: p.accountId ?? bonus.accountId ?? null, payslipId: p.id, txId: null } });
+  }
+  await app.store.commit(ops, { label: bonus ? '賞与明細の登録（ボーナスに反映）' : prev ? '給与明細の編集' : '給与明細の登録' });
+  toast(bonus ? `賞与明細を${prev ? '更新' : '登録'}し、「${bonus.title}」に反映しました` : prev ? '給与明細を更新しました' : '給与明細を登録しました', { action: undoAction });
 }
 
 export async function deletePayslip(id) {
@@ -229,6 +237,8 @@ export async function deletePayslip(id) {
   if (t) {
     if (p.txAdopted) { const { linkId, ...rest } = t; void linkId; ops.push({ store: 'transactions', put: rest }); } else ops.push({ store: 'transactions', del: t.id });
   }
+  // 反映先のボーナス記録は残し、明細とのひも付けだけ外す（実績の金額は残る）
+  for (const b of app.store.list('bonuses')) if (b.payslipId === id) ops.push({ store: 'bonuses', put: { ...b, payslipId: null } });
   await app.store.commit(ops, { label: '給与明細の削除' });
   toast(p?.txAdopted ? '給与明細を削除しました（紐付けていた取引は残しています）' : '給与明細を削除しました', { action: undoAction });
 }

@@ -455,6 +455,82 @@ test('給与明細: 書式がない PDF で分類を付けると書式を作成�
   await ctx.close();
 });
 
+test('ボーナス画面から賞与明細 PDF を読み取り、ボーナスの実績に反映（収入取引は1件に一本化）', async () => {
+  const { ctx, page, check } = await open();
+  const pdf = path.join(TMP, 'bonus-202612.pdf');
+  fs.writeFileSync(pdf, makePayslipPdf({ layout: 'grid', kind: 'bonus', month: '2026-12', payDate: '2026-12-10' }));
+  // 先にボーナスを手入力し、手取りで収入に計上していた
+  await go(page, '#/bonus');
+  await page.getByRole('button', { name: '追加' }).click();
+  let sheet = page.locator('.sheet').last();
+  await sheet.locator('#bonus-actual-net').fill('300000');
+  await sheet.locator('label.field:has-text("入金口座") select').selectOption({ index: 1 });
+  await sheet.locator('label.toggle:has-text("家計簿の収入に計上する")').click();
+  await sheet.getByRole('button', { name: '保存' }).click();
+  await page.waitForSelector('.toast-msg');
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  // 編集画面から PDF を読み取る
+  await go(page, '#/bonus');
+  await page.getByRole('button', { name: '編集・実績入力' }).click();
+  const fc = page.waitForEvent('filechooser');
+  await page.click('#btn-bonus-sheet-pdf');
+  await (await fc).setFiles(pdf);
+  await page.waitForSelector('.table-review', { timeout: 15000 });
+  const review = page.locator('.sheet').last();
+  assert.equal(await review.locator('.check-list .tone-pos').count(), 3, await review.locator('.check-list').innerText());
+  assert.match(await review.innerText(), /種別\s*賞与/);
+  assert.equal(await review.locator('#payslip-kind-warn').count(), 0);
+  await review.getByRole('button', { name: '次へ（内容を確認）' }).click();
+  await page.waitForSelector('#payslip-bonus-note');
+  assert.equal(await page.locator('#payslip-net').inputValue(), '291,760');
+  await page.locator('.sheet').last().getByRole('button', { name: '保存' }).click();
+  await waitText(page.locator('.toast-msg').last(), /賞与明細を登録し、「2026年冬のボーナス」に反映しました/);
+  // ボーナスの実績は明細の値、収入取引は1件（明細の差引支給額）
+  await go(page, '#/bonus');
+  await waitText(page.locator('#view'), /実際の手取り\s*¥291,760/);
+  assert.match(await page.locator('#view').innerText(), /明細あり/);
+  assert.equal(await page.locator('.manage-list li').count(), 1, 'ボーナス記録は増えない');
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  await waitText(page.locator('.tx-list'), /¥291,760/);
+  await go(page, '#/payslips');
+  await waitText(page.locator('.page-payslips'), /賞与/);
+  // 明細を反映したボーナスは実績を直接編集できない
+  await go(page, '#/bonus');
+  await page.getByRole('button', { name: '編集・実績入力' }).click();
+  sheet = page.locator('.sheet').last();
+  assert.ok(await sheet.locator('#bonus-actual-net').isDisabled());
+  await waitText(sheet.locator('#bonus-slip-note'), /2026年12月分の賞与明細/);
+  assert.equal(await sheet.locator('label.toggle:has-text("家計簿の収入に計上する")').count(), 0);
+  await sheet.getByRole('button', { name: 'キャンセル' }).click();
+  // ヘッダーから読み取り（同じ月）→ 明細は更新、ボーナスは同じ記録のまま
+  await go(page, '#/bonus');
+  const fc2 = page.waitForEvent('filechooser');
+  await page.click('#btn-bonus-pdf');
+  await (await fc2).setFiles(pdf);
+  await page.waitForSelector('.table-review', { timeout: 15000 });
+  await page.locator('.sheet').last().getByRole('button', { name: '次へ（内容を確認）' }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: '更新する' }).click();
+  await page.waitForSelector('#payslip-bonus-note');
+  await page.locator('.sheet').last().getByRole('button', { name: '保存' }).click();
+  await waitText(page.locator('.toast-msg').last(), /賞与明細を更新し/);
+  await go(page, '#/bonus');
+  assert.equal(await page.locator('.manage-list li').count(), 1);
+  // 明細を削除 → 取引は削除、ボーナスの記録と実績は残り、手入力に戻る
+  await go(page, '#/payslips');
+  await page.locator('.page-payslips .manage-main').first().click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除', exact: true }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除', exact: true }).click();
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 0);
+  await go(page, '#/bonus');
+  await waitText(page.locator('#view'), /実際の手取り\s*¥291,760/);
+  assert.doesNotMatch(await page.locator('#view').innerText(), /明細あり/);
+  await check();
+  await ctx.close();
+});
+
 test('給与明細: 手入力（前月コピー）で収入取引を1件作成し、削除で取引も削除', async () => {
   const { ctx, page, check } = await open();
   await go(page, '#/payslips');

@@ -2,7 +2,7 @@
 // 家計データは IndexedDB にあり、ここでは一切扱わない。外部オリジンへのリクエストは処理しない。
 // リリース時は CACHE のバージョンを js/version.js の APP_VERSION と揃えて更新する。
 
-const CACHE = 'moneypilot-v0.5.0';
+const CACHE = 'moneypilot-v0.6.0';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',

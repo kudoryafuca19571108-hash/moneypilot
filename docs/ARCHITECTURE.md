@@ -78,7 +78,7 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 | valuations | accountId, date, value(符号付き。その日の終了時点の残高), note |
 | holdings | code, name, assetClass, accountId, shares, avgCost, price, priceDate, dividendPerShare, taxType（'nisa' \| 'taxable' \| なし。v0.5.0）, extKey（取り込み元の識別子。配当カレンダーは `divcal:証券会社:区分:コード`。v0.5.0） |
 | dividends | holdingId, code, name, accountId, date, gross, tax, net, reinvest, txId(連携取引) |
-| bonuses | title, payDate, plannedGross, plannedNet, actualGross, actualNet, accountId, allocations[{key,label,planned,actual}], txId |
+| bonuses | title, payDate, plannedGross, plannedNet, actualGross, actualNet, accountId, allocations[{key,label,planned,actual}], txId, payslipId（反映した賞与明細。v0.6.0。あれば実績は明細が正で、収入取引は明細側の 1 件だけ） |
 | rules | pattern, match(contains/startsWith/equals), type, categoryId, priority |
 | attachments | 予約（Phase 4: レシート画像など） |
 | payslips | kind('salary'\|'bonus'), month('YYYY-MM' 明細の年月), payDate, gross(総支給額), payMemo(支給内訳のメモ), deductions[{name, amount}](控除。名前は明細の表記), net(差引支給額), accountId, txId(連携取引), txAdopted(既存取引を紐付けた場合 true。明細削除時は取引を残す), memo。v0.3.0（スキーマ 2・DB バージョン 2）で追加 |
