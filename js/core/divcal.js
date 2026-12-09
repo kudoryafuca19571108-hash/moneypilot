@@ -4,8 +4,8 @@
 //   { app: '配当カレンダー', format: 'dividend-calendar-backup', formatVersion: 1, exportedAt, holdings: [
 //     { code: '1234', name, shares, averageCost, account: 'nisa'|'tax', broker: 'rakuten'|'sbi'|'employee'|…,
 //       payments: [[権利確定月, 支払月, 1株あたり配当], …], status, period, source } ] }
-//   payments の各要素は [確定月, 支払月, 1株配当（円）] と解釈している（全件で 支払月 = 確定月 + 3 か月の関係を確認）。
-//   1株配当は税引前として扱い、年間予想配当 = payments の合計。
+//   payments の各要素は [権利確定月, 支払月, 1株配当（円・税引前）]（配当カレンダーの利用者に確認済み。2026-12-09）。
+//   年間予想配当 = payments の 1株配当の合計。
 //
 // 取り込みのルール:
 //   - 口座: 「証券会社 × 口座区分」（例: 楽天証券・NISA）ごとに、利用者が MoneyPilot の口座を選ぶ（新規作成も可）。
