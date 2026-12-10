@@ -13,11 +13,18 @@ import { firstDate } from '../core/recurring.js';
 function defaultAccount(type) {
   const s = app.store.settings;
   const id = s.lastAccount?.[type] ?? s.defaultAccountId;
-  if (id && app.store.get('accounts', id) && !app.store.get('accounts', id).archived) return id;
-  // 初回は種別に合った口座を優先（収入・振替元 → 銀行、支出 → 先頭の口座）
-  const list = app.store.list('accounts').filter((a) => !a.archived).sort((a, b) => a.order - b.order);
+  const acc = id ? app.store.get('accounts', id) : null;
+  if (acc && !acc.archived && acc.book !== 'allowance') return id;
+  // 初回は種別に合った口座を優先（収入・振替元 → 銀行、支出 → 先頭の口座）。おこづかいの口座は既定にしない
+  const list = app.store.list('accounts').filter((a) => !a.archived && a.book !== 'allowance').sort((a, b) => a.order - b.order);
   const pref = type === 'expense' ? null : list.find((a) => a.type === 'bank');
   return (pref ?? list[0])?.id ?? null;
+}
+
+/** 編集・削除のあとに戻る一覧（おこづかいの中の取引はおこづかい画面） */
+function listRoute(t) {
+  const book = (id) => app.store.get('accounts', id)?.book;
+  return book(t.accountId) === 'allowance' && (t.type !== 'transfer' || book(t.toAccountId) === 'allowance') ? '#/allowance' : '#/tx';
 }
 
 function methodFor(accountId) {
@@ -47,7 +54,8 @@ function initialState(params) {
     if (tp) return { ...fromTemplate(tp.template), date: today, catManual: !!tp.template.categoryId, templateId: tp.id };
   }
   const type = ['income', 'expense', 'transfer'].includes(params.type) ? params.type : 'expense';
-  const accountId = defaultAccount(type);
+  // ?account= で口座を指定（おこづかい画面からの入力など）
+  const accountId = params.account && app.store.get('accounts', params.account) ? params.account : defaultAccount(type);
   return {
     type, amount: null, date: isValidDate(params.date) ? params.date : today, categoryId: null, accountId,
     toAccountId: type === 'transfer' ? app.store.settings.lastAccount?.transferTo ?? null : null,
@@ -189,7 +197,7 @@ function render(params) {
         Object.assign(st, { id: undefined, amount: null, payee: '', memo: '', categoryId: null, catManual: false, excluded: false, templateId: null });
         draw();
         root.querySelector('#entry-amount')?.focus();
-      } else app.navigate(st.editing ? '#/tx' : app.prevHash ?? '#/home');
+      } else app.navigate(st.editing ? listRoute(st) : app.prevHash ?? '#/home');
     };
 
     root.append(h('div', { class: 'form-actions sticky-actions' },
@@ -204,7 +212,7 @@ function render(params) {
         h('button', { type: 'button', class: 'btn btn-ghost tone-neg', onclick: async () => {
           if (await confirmDialog('この取引を削除しますか？（直後なら「元に戻す」で復元できます）', { danger: true, confirmText: '削除' })) {
             await deleteTransactions([st.id]);
-            app.navigate('#/tx');
+            app.navigate(listRoute(st));
           }
         } }, icon('trash', { size: 18 }), '削除')));
     } else {

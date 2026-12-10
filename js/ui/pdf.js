@@ -72,3 +72,61 @@ export async function extractPdfItems(file, { askPassword, maxPages = 3 } = {}) 
     await task.destroy();
   }
 }
+
+/**
+ * PDF のページを canvas に描く（保険の書類など、保存した PDF の表示用。端末内だけで処理）。
+ * 画像は canvas に描くため、CSP の img-src を広げずに表示できる。
+ * @param {Uint8Array} bytes
+ * @param {HTMLElement} container 描いたページ（canvas）を追加する要素
+ */
+export async function renderPdfPages(bytes, container, { maxPages = 30, width = 900, askPassword } = {}) {
+  const pdfjs = await loadPdfjs();
+  const task = pdfjs.getDocument({
+    data: bytes,
+    cMapUrl: base('cmaps/'),
+    cMapPacked: true,
+    useWorkerFetch: false,
+    useWasm: false, // WebAssembly は CSP で許可していない
+    useSystemFonts: false,
+    disableFontFace: true, // 文字は図形として描く（Web フォントを読み込まない）
+    enableXfa: false,
+    isEvalSupported: false,
+    isOffscreenCanvasSupported: false,
+    stopAtErrors: false,
+  });
+  let cancelled = false;
+  task.onPassword = (update, reason) => {
+    const retry = reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD;
+    Promise.resolve(askPassword ? askPassword(retry) : null).then((pw) => {
+      if (pw == null) { cancelled = true; task.destroy(); } else update(pw);
+    });
+  };
+  let doc;
+  try {
+    doc = await task.promise;
+  } catch (e) {
+    if (cancelled) throw new PdfCancelled('キャンセルしました');
+    if (e?.name === 'InvalidPDFException') throw new Error('PDF ファイルとして読み込めませんでした');
+    throw e;
+  }
+  try {
+    const pages = Math.min(doc.numPages, maxPages);
+    const ratio = Math.min(2, globalThis.devicePixelRatio || 1);
+    for (let i = 1; i <= pages; i += 1) {
+      const page = await doc.getPage(i);
+      const vp1 = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: (width / vp1.width) * ratio });
+      const canvas = document.createElement('canvas');
+      canvas.className = 'doc-page';
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      canvas.setAttribute('aria-label', `${i} ページ目`);
+      container.append(canvas);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      page.cleanup();
+    }
+    return { pages: doc.numPages, shown: pages };
+  } finally {
+    await task.destroy();
+  }
+}

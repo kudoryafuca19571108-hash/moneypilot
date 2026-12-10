@@ -105,7 +105,7 @@ test('保存形式: 検証・スキーマ 1 → 2 の移行・バックアップ
   assert.ok(validateRecord('payslips', { ...ok, month: '2026-13' }).length);
   assert.ok(validateRecord('payslips', { ...ok, deductions: [{ name: '', amount: 1 }] }).length);
   assert.ok(validateRecord('payslips', { ...ok, gross: 1.5 }).length);
-  assert.equal(DATA_SCHEMA_VERSION, 2);
+  assert.ok(DATA_SCHEMA_VERSION >= 2);
   assert.ok(STORES.includes('payslips'));
 
   // v0.2.0 以前（スキーマ 1）のバックアップは payslips なしで読み込める

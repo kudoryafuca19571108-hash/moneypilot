@@ -3,8 +3,9 @@
 // 既存のフィールドは削除・意味変更しない（追加のみ）ことを原則とする。
 
 import { isValidDate, isValidYm } from './dates.js';
+import { INSURANCE_KINDS, PREMIUM_CYCLES, ATTACH_MIME, ATTACH_MAX_BYTES } from './insurance.js';
 
-export const DATA_SCHEMA_VERSION = 2;
+export const DATA_SCHEMA_VERSION = 3;
 export const BACKUP_FORMAT = 'moneypilot-backup';
 export const BACKUP_FORMAT_ENCRYPTED = 'moneypilot-backup-encrypted';
 
@@ -13,6 +14,7 @@ export const STORES = [
   'accounts', 'categories', 'transactions', 'recurring', 'templates', 'budgets',
   'valuations', 'holdings', 'dividends', 'bonuses', 'rules', 'attachments',
   'payslips', // v0.3.0（スキーマ 2）で追加
+  'insurances', // v0.10.0（スキーマ 3）で追加
 ];
 
 export const TX_TYPES = ['income', 'expense', 'transfer'];
@@ -68,6 +70,7 @@ export function defaultSettings() {
     payslipTemplates: [], // 給与明細の書式テンプレート（項目名が画像の PDF 用。欄の位置 → 分類・項目名）。js/core/payslip.js
     defaultAccountId: null,
     dividendCalendarAccounts: {}, // 配当カレンダー取り込み時の「証券会社:口座区分」→ 口座 ID。js/core/divcal.js
+    allowance: { categoryId: null }, // おこづかい: 家計からおこづかいへ渡した額を家計の支出として数えるカテゴリ。js/core/books.js
     monthStartDay: 1, // 集計月の開始日（1〜28）。25 → 11/25〜12/24 を 12 月として集計。js/core/dates.js
     recentMonths: 12,
     forecast: defaultForecast(),
@@ -166,6 +169,7 @@ export function normalizeAccount(a) {
     openingBalance: Number.isSafeInteger(a.openingBalance) ? a.openingBalance : 0,
     openingDate: isValidDate(a.openingDate) ? a.openingDate : '2000-01-01',
     valuation: a.valuation === 'snapshot' || a.valuation === 'flow' ? a.valuation : ACCOUNT_TYPES[t].valuation ?? 'flow',
+    book: a.book === 'allowance' ? 'allowance' : 'household', // v0.10.0。未設定は家計
     card: t === 'credit_card' ? { closingDay: 31, paymentDay: 27, paymentAccountId: null, ...(a.card ?? {}) } : null,
     includeInNetWorth: a.includeInNetWorth !== false,
     archived: !!a.archived,
@@ -196,6 +200,7 @@ export function validateRecord(store, r) {
       req(isInt(r.openingBalance), '開始残高が整数ではありません');
       req(isValidDate(r.openingDate), '開始日が不正');
       req(r.valuation === 'flow' || r.valuation === 'snapshot', '評価方法が不正');
+      req(r.book == null || r.book === 'household' || r.book === 'allowance', '帳簿が不正');
       break;
     case 'categories':
       req(isStr(r.name, 40) && r.name.length > 0, 'カテゴリ名が不正');
@@ -260,6 +265,23 @@ export function validateRecord(store, r) {
       req(isId(r.categoryId), 'カテゴリが不正');
       break;
     case 'attachments':
+      req(r.ownerType === 'insurance' && isId(r.ownerId), '添付の参照先が不正');
+      req(isStr(r.name, 200), 'ファイル名が不正');
+      req(ATTACH_MIME.includes(r.mime), 'ファイルの種類が不正');
+      req(isInt(r.size) && r.size > 0 && r.size <= ATTACH_MAX_BYTES, 'ファイルの大きさが不正');
+      req(typeof r.data === 'string' && r.data.length <= Math.ceil(ATTACH_MAX_BYTES / 3) * 4 && /^[A-Za-z0-9+/]*={0,2}$/.test(r.data), 'ファイルの内容が不正');
+      break;
+    case 'insurances':
+      req(isStr(r.name, 80) && r.name.length > 0, '保険の名称が不正');
+      req(!!INSURANCE_KINDS[r.kind], '保険の種類が不正');
+      req(!!PREMIUM_CYCLES[r.cycle], '払込方法が不正');
+      req(r.status === 'active' || r.status === 'ended', '契約の状態が不正');
+      req(isInt(r.premium) && r.premium >= 0, '保険料が不正');
+      req((r.startDate == null || r.startDate === '' || isValidDate(r.startDate)) && (r.endDate == null || r.endDate === '' || isValidDate(r.endDate)), '日付が不正');
+      req(r.payDay == null || (isInt(r.payDay) && r.payDay >= 1 && r.payDay <= 31), '支払日が不正');
+      req(r.payMonth == null || (isInt(r.payMonth) && r.payMonth >= 1 && r.payMonth <= 12), '支払月が不正');
+      req([r.company, r.policyNo, r.contractor, r.insured, r.beneficiary, r.agent].every((v) => isOptStr(v, 200)) && isOptStr(r.coverage, 4000) && isOptStr(r.memo, 2000), '文字列項目が不正');
+      req((r.accountId == null || isId(r.accountId)) && (r.categoryId == null || isId(r.categoryId)) && (r.recurringId == null || isId(r.recurringId)), '参照が不正');
       break;
     case 'payslips':
       req(r.kind === 'salary' || r.kind === 'bonus', '明細の種別が不正');
@@ -293,6 +315,9 @@ export function validateReferences(data) {
   }
   for (const v of data.valuations ?? []) if (!acc.has(v.accountId)) errors.push(`評価額記録 ${v.date} の口座が存在しません`);
   for (const p of data.payslips ?? []) if (p.accountId && !acc.has(p.accountId)) errors.push(`給与明細 ${p.month} の入金口座が存在しません`);
+  const ins = new Set((data.insurances ?? []).map((x) => x.id));
+  for (const x of data.insurances ?? []) if (x.accountId && !acc.has(x.accountId)) errors.push(`保険「${x.name}」の支払口座が存在しません`);
+  for (const f of data.attachments ?? []) if (f.ownerType === 'insurance' && !ins.has(f.ownerId)) errors.push(`添付「${f.name}」の保険が存在しません`);
   return errors;
 }
 
@@ -301,6 +326,8 @@ export function validateReferences(data) {
 export const MIGRATIONS = {
   // 1 → 2（v0.3.0）: 給与明細ストアを追加。既存データは変更しない
   1: (data) => ({ ...data, payslips: data.payslips ?? [] }),
+  // 2 → 3（v0.10.0）: 保険ストアを追加。既存データは変更しない（口座の帳簿は未設定 = 家計）
+  2: (data) => ({ ...data, insurances: data.insurances ?? [] }),
 };
 
 export function migrateData(data, fromVersion) {

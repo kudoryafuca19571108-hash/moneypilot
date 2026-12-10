@@ -3,7 +3,7 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { pageHeader, card, kpi, openSheet, field, moneyInput, select, toggle, toast, confirmDialog, empty, segmented, badge, iconButton, table } from '../ui/components.js';
 import { lineChart, barChart, donut } from '../ui/charts.js';
-import { app, txs, accountOptions, undoAction, currentYm } from '../services.js';
+import { app, txs, householdTxs, accountOptions, undoAction, currentYm } from '../services.js';
 import { makeBalanceCalculator, netWorthFrom, netWorthSeries, lastMonths, byMonth } from '../core/ledger.js';
 import { ACCOUNT_TYPES, ACCOUNT_GROUP_LABEL, HOLDING_CLASSES, normalizeAccount } from '../core/schema.js';
 import { parseDividendCalendar, dividendCalendarGroups, planDividendCalendarImport, brokerLabel, TAX_TYPE_LABEL } from '../core/divcal.js';
@@ -24,8 +24,9 @@ const holdingDividend = (hd) => Math.round((hd.shares || 0) * (hd.dividendPerSha
 function render() {
   const store = app.store;
   const today = app.today();
-  const accounts = store.list('accounts');
-  const all = txs();
+  // 家計の口座だけ（おこづかいの口座は「おこづかい」画面。js/core/books.js）
+  const accounts = store.list('accounts').filter((a) => a.book !== 'allowance');
+  const all = householdTxs();
   const vals = store.list('valuations');
   const calc = makeBalanceCalculator(accounts, all, vals);
   const bal = (id) => calc.balanceAt(id, today);

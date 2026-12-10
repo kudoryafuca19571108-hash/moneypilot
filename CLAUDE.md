@@ -12,6 +12,7 @@
 
 ## 開発
 - 既存の機能・保存形式（IndexedDB `moneypilot`、バックアップ形式 `moneypilot-backup`）を壊さない。データ形式の変更は `DATA_SCHEMA_VERSION` + `MIGRATIONS`（js/core/schema.js）、ストア追加は `DB_VERSION`（js/core/db.js）。
+- 家計の集計（収支・予算・分析・ホーム・シミュレーション）は `householdTxs()`（js/services.js）を使い、`txs()` をそのまま集計しない（おこづかいの取引が混ざる）。口座の残高は `txs()` で計算する。
 - 金額は整数円、日付は `YYYY-MM-DD`。計算は js/core/ の純粋関数に置き、ユニットテストを書く。
 - 新しい JS ファイルは sw.js の `ASSETS` に追加。
 - 同梱ライブラリは pdf.js のみ（`vendor/pdfjs`）。直接編集しない。更新は README 5.6（`node tools/update-pdfjs.mjs <版>` → 差分確認 → `npm test`）。ライブラリの追加は README 5 章に必要性と残存リスクを書いてから。

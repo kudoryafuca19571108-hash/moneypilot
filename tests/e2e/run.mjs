@@ -10,6 +10,7 @@ import { chromium } from '../../tools/pw.mjs';
 import { createServer } from '../../tools/serve.mjs';
 import { makeDemo } from '../fixtures/make-demo.mjs';
 import { makePayslipPdf, formTemplate } from '../fixtures/make-payslip-pdf.mjs';
+import { makeScanPdf } from '../fixtures/make-scan-pdf.mjs';
 import { templateFile } from '../../js/core/payslip.js';
 
 const PORT = 8190 + Math.floor(Math.random() * 500);
@@ -99,7 +100,7 @@ async function restoreDemo(page) {
 test('全画面が表示でき、コンソールエラー・CSP 違反・外部通信がない', async () => {
   const { ctx, page, check } = await open();
   await restoreDemo(page);
-  const routes = ['home', 'tx', 'entry', 'assets', 'more', 'budget', 'dividends', 'bonus', 'payslips', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import', 'accounts?new=1', 'recurring?new=1', 'accounts?id=acc_card', 'recurring?id=rec_1'];
+  const routes = ['home', 'tx', 'entry', 'assets', 'more', 'budget', 'dividends', 'bonus', 'payslips', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import', 'accounts?new=1', 'recurring?new=1', 'accounts?id=acc_card', 'recurring?id=rec_1', 'allowance', 'insurance', 'insurance?new=1', 'accounts?new=1&book=allowance'];
   for (const r of routes) {
     await go(page, `#/${r}`);
     assert.equal(await page.locator('.error-card').count(), 0, `error on ${r}`);
@@ -606,9 +607,9 @@ test('v0.2.0 以前のデータ（DB バージョン 1・スキーマ 1）を引
       db.transaction('meta').objectStore('meta').get('schemaVersion').onsuccess = (e) => { out.schema = e.target.result.value; db.close(); resolve(out); };
     };
   }));
-  assert.equal(info.version, 2);
-  assert.equal(info.schema, 2);
-  assert.ok(info.stores.includes('payslips'));
+  assert.equal(info.version, 3); // DB バージョン 1 → 2（給与明細）→ 3（保険）を段階的に作る
+  assert.equal(info.schema, 3);
+  assert.ok(info.stores.includes('payslips') && info.stores.includes('insurances'));
   await go(page, '#/dividends');
   await waitText(page.locator('.kpi-row'), /¥123,000/); // 設定も引き継ぐ
   await go(page, '#/payslips');
@@ -771,6 +772,192 @@ test('保有銘柄の取得額を投資口座の残高に反映（既存デー�
   await waitText(page.locator('#view'), /証券口座が未設定の銘柄が 1 件あります/);
   assert.match(await accRow.innerText(), /¥3,040,000/);
   await check();
+  await ctx.close();
+});
+
+test('おこづかい: 家計とは別枠（受け取りは家計の支出、使い道は家計に含めない、純資産にも含めない）', async () => {
+  const { ctx, page, check } = await open();
+  await go(page, '#/allowance');
+  await page.click('#btn-allowance-start');
+  await waitText(page.locator('#allowance-kpi'), /残高\s*¥0/);
+  // 家計（メイン銀行）から 30,000 円を受け取る
+  await page.click('#btn-allowance-receive');
+  await page.fill('#allowance-amount', '30000');
+  assert.equal(await page.locator('.sheet select[aria-label="家計の口座"] option:checked').innerText(), 'メイン銀行'); // 出金元の既定は銀行
+  await page.locator('.sheet').last().getByRole('button', { name: '記録する' }).click();
+  await waitText(page.locator('#allowance-kpi'), /受け取り\s*¥30,000/);
+  // おこづかいで 1,200 円使う（入力画面はおこづかいの財布が選ばれている）
+  await page.click('#btn-allowance-expense');
+  await page.waitForSelector('#entry-amount');
+  await page.fill('#entry-amount', '1200');
+  await page.locator('input[list="payee-list"]').fill('本屋（おこづかい）');
+  await page.locator('.cat-chip', { hasText: '趣味・娯楽' }).first().click();
+  await page.click('#entry-save');
+  await page.waitForFunction(() => location.hash.startsWith('#/allowance'));
+  await waitText(page.locator('#allowance-kpi'), /使ったお金\s*¥1,200/);
+  assert.match(await page.locator('#allowance-kpi').innerText(), /残高\s*¥28,800/);
+  assert.match(await page.locator('#allowance-list').innerText(), /本屋（おこづかい）[\s\S]*-¥1,200[\s\S]*メイン銀行 → おこづかい（財布）[\s\S]*\+¥30,000/);
+  // 家計の支出 2,000 円（入力の既定口座はおこづかいの財布にならない）
+  await go(page, '#/entry');
+  assert.doesNotMatch(await page.locator('label.field:has-text("支払元") select, label.field:has-text("口座") select').first().locator('option:checked').innerText(), /おこづかい/);
+  await addTx(page, { type: 'expense', amount: 2000, payee: 'スーパー', category: '食費' });
+  // 家計の収支: 支出 = 2,000 + おこづかいへ 30,000。おこづかいの中の 1,200 は含めない
+  await go(page, '#/tx');
+  await waitText(page.locator('.kpi-row'), /支出\s*¥32,000/);
+  const txText = await page.locator('.tx-list').innerText();
+  assert.doesNotMatch(txText, /本屋（おこづかい）/);
+  assert.match(txText, /おこづかい/);
+  await go(page, '#/home');
+  assert.match(await page.locator('#view').innerText(), /¥32,000/);
+  // 分析のカテゴリにも「おこづかい」として出る
+  await go(page, '#/reports');
+  await waitText(page.locator('#view'), /おこづかい/);
+  // 資産: おこづかいの口座は出さず、純資産にも含めない（メイン銀行 -30,000、財布 -2,000）
+  await go(page, '#/assets');
+  const assetsText = await page.locator('.acc-groups').innerText();
+  assert.doesNotMatch(assetsText, /おこづかい（財布）/);
+  assert.match(await page.locator('.kpi-row').first().innerText(), /純資産\s*-¥32,000/);
+  // おこづかいの取引を編集すると、おこづかい画面に戻る
+  await go(page, '#/allowance');
+  await page.locator('#allowance-list a', { hasText: '本屋（おこづかい）' }).click();
+  await page.fill('#entry-amount', '1500');
+  await page.click('#entry-save');
+  await page.waitForFunction(() => location.hash.startsWith('#/allowance'));
+  await waitText(page.locator('#allowance-kpi'), /残高\s*¥28,500/);
+  await check();
+  await ctx.close();
+});
+
+/** 架空のスキャン画像（JPEG、横長 3000×2000）をブラウザの canvas で作る */
+async function makeScanJpeg(page, w = 3000, hgt = 2000) {
+  const b64 = await page.evaluate(([w, hgt]) => {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = hgt;
+    const g = c.getContext('2d');
+    g.fillStyle = '#f4f1e8'; g.fillRect(0, 0, w, hgt);
+    g.fillStyle = '#123'; for (let i = 0; i < 20; i += 1) g.fillRect(150, 150 + i * 80, w - 300 - (i % 3) * 400, 24);
+    return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+  }, [w, hgt]);
+  return Buffer.from(b64, 'base64');
+}
+
+test('保険: 契約メモ・書類（写真・PDF）の保存と表示・年間保険料・保険料の定期取引', async () => {
+  const { ctx, page, check } = await open();
+  const jpeg = await makeScanJpeg(page);
+  const pdf = makeScanPdf(await makeScanJpeg(page, 1240, 1754), 1240, 1754);
+  await go(page, '#/insurance');
+  await page.click('#btn-insurance-add');
+  await page.fill('#ins-name', 'テスト医療保険');
+  await page.locator('label.field:has-text("保険会社") input').fill('テスト生命（架空）');
+  await page.locator('label.field:has-text("種類") select').selectOption('medical');
+  await page.locator('label.field:has-text("被保険者") input').fill('被保険者テスト');
+  await page.locator('label.field:has-text("保障内容") textarea').fill('入院日額 5,000 円（架空）');
+  await page.fill('#ins-premium', '3000');
+  await page.fill('#ins-payday', '27');
+  assert.ok(await page.locator('label.field:has-text("支払月")').isHidden(), '月払いでは支払月を出さない');
+  await page.locator('#ins-account').selectOption({ label: 'メイン銀行' });
+  await page.locator('label.toggle', { hasText: '定期取引で自動記録' }).click();
+  // 写真（縮小して保存）と PDF
+  for (const f of [{ name: 'policy-photo.png', mimeType: 'image/jpeg', buffer: jpeg }, { name: 'policy.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) }]) {
+    const fc = page.waitForEvent('filechooser');
+    await page.click('#btn-ins-file');
+    await (await fc).setFiles(f);
+    await waitText(page.locator('#ins-files'), new RegExp(f.name === 'policy.pdf' ? 'policy\\.pdf' : 'policy-photo\\.jpg'));
+  }
+  await page.click('#ins-save');
+  await page.waitForFunction(() => location.hash === '#/insurance');
+  await waitText(page.locator('#insurance-kpi'), /年間保険料\s*¥36,000/);
+  assert.match(await page.locator('#insurance-list').innerText(), /テスト医療保険[\s\S]*定期取引[\s\S]*添付 2/);
+  // 保険料の定期取引（明日以降の支払日 12/27 から）
+  await go(page, '#/recurring');
+  await waitText(page.locator('#view'), /保険料: テスト生命（架空） テスト医療保険[\s\S]*次回 2026\/12\/27/);
+  // 書類の表示（canvas。CSP の違反がないこと）
+  await go(page, '#/insurance');
+  await page.locator('#insurance-list a', { hasText: 'テスト医療保険' }).click();
+  await page.locator('#ins-files .link-btn', { hasText: 'policy.pdf' }).click();
+  await page.waitForSelector('#doc-view canvas.doc-page', { timeout: 15000 });
+  const pdfPixels = await page.evaluate(() => { const c = document.querySelector('#doc-view canvas'); const d = c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data; return [c.width > 100, d[3]]; });
+  assert.deepEqual(pdfPixels, [true, 255]);
+  await page.locator('.sheet').last().locator('.sheet-actions').getByRole('button', { name: '閉じる' }).click();
+  await page.locator('#ins-files .link-btn', { hasText: 'policy-photo.jpg' }).click();
+  await page.waitForSelector('#doc-view canvas.doc-page');
+  assert.deepEqual(await page.evaluate(() => { const c = document.querySelector('#doc-view canvas'); return [c.width, c.height]; }), [2400, 1600]); // 長辺 2400px に縮小
+  await page.locator('.sheet').last().locator('.sheet-actions').getByRole('button', { name: '閉じる' }).click();
+  // バックアップに保険と書類が入る
+  await go(page, '#/settings');
+  const dl = page.waitForEvent('download');
+  await page.click('#btn-backup');
+  const backup = JSON.parse(fs.readFileSync(await (await dl).path(), 'utf8'));
+  assert.equal(backup.schemaVersion, 3);
+  assert.equal(backup.data.insurances[0].coverage, '入院日額 5,000 円（架空）');
+  assert.deepEqual(backup.data.attachments.map((f) => f.mime).sort(), ['application/pdf', 'image/jpeg']);
+  // 連携をやめると定期取引を削除。削除すると書類も消える（元に戻すで戻る）
+  await go(page, '#/insurance');
+  await page.locator('#insurance-list a', { hasText: 'テスト医療保険' }).click();
+  await page.locator('label.toggle', { hasText: '定期取引で自動記録' }).click();
+  await page.click('#ins-save');
+  await page.waitForFunction(() => location.hash === '#/insurance');
+  await go(page, '#/recurring');
+  assert.doesNotMatch(await page.locator('#view').innerText(), /保険料: /);
+  await go(page, '#/insurance');
+  await page.locator('#insurance-list a', { hasText: 'テスト医療保険' }).click();
+  await page.getByRole('button', { name: '削除', exact: true }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除' }).click();
+  await waitText(page.locator('#view'), /保険の契約内容と、保険証券/);
+  await page.locator('.toast').last().getByRole('button', { name: '元に戻す' }).click();
+  await waitText(page.locator('#insurance-list'), /テスト医療保険[\s\S]*添付 2/);
+  await check();
+  await ctx.close();
+});
+
+test('v0.9.0 のデータ（DB バージョン 2・スキーマ 2）を引き継いで起動し、保険とおこづかいを使える', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const page = await ctx.newPage();
+  await page.clock.setFixedTime(FIXED);
+  const problems = [];
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  page.on('pageerror', (e) => problems.push(e.message));
+  await page.goto(`${BASE}manifest.webmanifest`);
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const v2 = ['accounts', 'categories', 'transactions', 'recurring', 'templates', 'budgets', 'valuations', 'holdings', 'dividends', 'bonuses', 'rules', 'attachments', 'payslips'];
+    const r = indexedDB.open('moneypilot', 2);
+    r.onupgradeneeded = () => { r.result.createObjectStore('meta', { keyPath: 'key' }); for (const n of v2) r.result.createObjectStore(n, { keyPath: 'id' }); };
+    r.onsuccess = () => {
+      const tx = r.result.transaction(['meta', 'accounts', 'transactions', 'holdings', 'valuations'], 'readwrite');
+      tx.objectStore('meta').put({ key: 'schemaVersion', value: 2 });
+      tx.objectStore('meta').put({ key: 'settings', value: { theme: 'system', monthStartDay: 1, dividendGoalAnnual: 45000 } });
+      tx.objectStore('accounts').put({ id: 'acc_v2bank', name: 'v2 銀行', type: 'bank', openingBalance: 800000, openingDate: '2026-01-01', valuation: 'flow', includeInNetWorth: true, archived: false, order: 0 });
+      tx.objectStore('accounts').put({ id: 'acc_v2sec', name: 'v2 証券', type: 'securities', openingBalance: 0, openingDate: '2026-01-01', valuation: 'snapshot', includeInNetWorth: true, archived: false, order: 1 });
+      tx.objectStore('transactions').put({ id: 'tx_v2', date: '2026-12-02', type: 'expense', amount: 1234, accountId: 'acc_v2bank', categoryId: null, payee: 'v2 の支出' });
+      tx.objectStore('holdings').put({ id: 'hold_v2', name: 'v2 銘柄', code: '9999', assetClass: 'stock_jp', accountId: 'acc_v2sec', shares: 100, avgCost: 1000, price: 0, dividendPerShare: 10 });
+      tx.objectStore('valuations').put({ id: 'val_v2', accountId: 'acc_v2sec', date: '2026-12-01', value: 100000, source: 'holdings-cost', note: '' });
+      tx.oncomplete = () => { r.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+    r.onerror = () => reject(r.error);
+  }));
+  await page.goto(`${BASE}#/assets`);
+  await page.waitForSelector('.page-title');
+  await waitText(page.locator('.kpi-row').first(), /純資産\s*¥898,766/); // 800,000 - 1,234 + 100,000（データはそのまま）
+  const info = await page.evaluate(() => new Promise((resolve) => {
+    const r = indexedDB.open('moneypilot');
+    r.onsuccess = () => {
+      const db = r.result;
+      const out = { version: db.version, stores: [...db.objectStoreNames] };
+      db.transaction('meta').objectStore('meta').get('schemaVersion').onsuccess = (e) => { out.schema = e.target.result.value; db.close(); resolve(out); };
+    };
+  }));
+  assert.deepEqual([info.version, info.schema, info.stores.includes('insurances')], [3, 3, true]);
+  await go(page, '#/tx');
+  await waitText(page.locator('.tx-list'), /v2 の支出/);
+  await go(page, '#/dividends');
+  await waitText(page.locator('.kpi-row'), /¥45,000/);
+  await go(page, '#/allowance');
+  await page.click('#btn-allowance-start');
+  await waitText(page.locator('#allowance-kpi'), /残高\s*¥0/);
+  await go(page, '#/insurance');
+  await waitText(page.locator('#view'), /保険の契約内容と、保険証券/);
+  assert.deepEqual(problems, []);
   await ctx.close();
 });
 
@@ -997,7 +1184,7 @@ test('セキュリティ: 主な操作（全画面・登録・PDF 読み取り�
   await page.goto(`http://localhost:${PORT}/#/home`);
   await page.waitForSelector('.page-dashboard');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  for (const r of ['tx', 'entry', 'assets', 'more', 'budget', 'dividends', 'bonus', 'payslips', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import']) await go(page, `#/${r}`);
+  for (const r of ['tx', 'entry', 'assets', 'more', 'budget', 'dividends', 'bonus', 'payslips', 'forecast', 'reports', 'settings', 'accounts', 'categories', 'recurring', 'templates', 'rules', 'import', 'allowance', 'insurance']) await go(page, `#/${r}`);
   await addTx(page, { type: 'expense', amount: 3210, payee: '罠テスト' });
   const pdf = path.join(TMP, 'payslip-trap.pdf');
   fs.writeFileSync(pdf, makePayslipPdf({ layout: 'list' }));

@@ -3,7 +3,7 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { pageHeader, card, kpi, segmented, table, empty, select, field } from '../ui/components.js';
 import { barChart, lineChart, hbars } from '../ui/charts.js';
-import { app, txs, catIndex, currentYm } from '../services.js';
+import { app, householdTxs, catIndex, currentYm } from '../services.js';
 import { byMonth, byCategory, fixedVariable, byPaymentMethod, summarize, netWorthSeries, lastMonths, changeRate } from '../core/ledger.js';
 import { monthlyEquivalent } from '../core/recurring.js';
 import { formatYen, formatPct, formatYenShort } from '../core/money.js';
@@ -17,7 +17,7 @@ function render() {
   st.year ??= Number(currentYm().slice(0, 4));
   const months = st.range === 'year' ? ymRange(makeYm(st.year, 1), makeYm(st.year, 12)) : lastMonths(currentYm(), 12);
   const prevMonths = months.map((m) => addMonths(m, -12));
-  const all = txs();
+  const all = householdTxs(); // 家計の帳簿だけ（おこづかいは別枠）
   const cats = store.list('categories');
   const inRange = all.filter((t) => months.includes(periodOf(t.date)));
   const inPrev = all.filter((t) => prevMonths.includes(periodOf(t.date)));

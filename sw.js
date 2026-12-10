@@ -5,19 +5,19 @@
 // Service Worker 内にも SecurityGuard を入れる（同一オリジン以外への通信を止める）
 importScripts('./js/security/guard.js');
 
-const CACHE = 'moneypilot-v0.9.0';
+const CACHE = 'moneypilot-v0.10.0';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
   './js/security/guard.js', './js/security/pdf-worker.mjs',
   './js/app.js', './js/version.js', './js/platform.js', './js/services.js',
   './js/core/backup.js', './js/core/budget.js', './js/core/csv.js', './js/core/dates.js', './js/core/db.js', './js/core/forecast.js',
-  './js/core/divcal.js', './js/core/ids.js', './js/core/importer.js', './js/core/ledger.js', './js/core/money.js', './js/core/payslip.js', './js/core/recurring.js', './js/core/schema.js',
+  './js/core/divcal.js', './js/core/books.js', './js/core/insurance.js', './js/core/ids.js', './js/core/importer.js', './js/core/ledger.js', './js/core/money.js', './js/core/payslip.js', './js/core/recurring.js', './js/core/schema.js',
   './js/core/store.js', './js/core/suggest.js',
   './js/ui/charts.js', './js/ui/components.js', './js/ui/dom.js', './js/ui/icons.js', './js/ui/pdf.js',
   './js/views/accounts.js', './js/views/assets.js', './js/views/bonus.js', './js/views/budget.js', './js/views/categories.js',
   './js/views/dashboard.js', './js/views/dividends.js', './js/views/entry.js', './js/views/forecast.js', './js/views/import.js',
-  './js/views/more.js', './js/views/payslips.js', './js/views/recurring.js', './js/views/reports.js', './js/views/rules.js', './js/views/settings.js',
+  './js/views/more.js', './js/views/payslips.js', './js/views/allowance.js', './js/views/insurance.js', './js/views/recurring.js', './js/views/reports.js', './js/views/rules.js', './js/views/settings.js',
   './js/views/templates.js', './js/views/transactions.js',
   // 給与明細 PDF の読み取り（pdf.js）。文字コード表 cmaps/ は使ったときにキャッシュする
   './vendor/pdfjs/pdf.min.mjs', './vendor/pdfjs/pdf.worker.min.mjs',

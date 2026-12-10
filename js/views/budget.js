@@ -2,7 +2,7 @@
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { pageHeader, card, kpi, progress, openSheet, moneyInput, toast, segmented, empty, badge } from '../ui/components.js';
-import { app, txs, undoAction, currentYm } from '../services.js';
+import { app, householdTxs, undoAction, currentYm } from '../services.js';
 import { monthlyBudgetReport, yearlyBudgetReport } from '../core/budget.js';
 import { addMonths, formatYmJa, ymParts, periodRangeJa } from '../core/dates.js';
 import { formatYen, formatPct } from '../core/money.js';
@@ -22,7 +22,7 @@ function render() {
 
 function monthly(root) {
   const ym = st.ym;
-  const r = monthlyBudgetReport({ ym, today: app.today(), txs: txs(), categories: app.store.list('categories'), budgets: app.store.list('budgets'), recurring: app.store.list('recurring') });
+  const r = monthlyBudgetReport({ ym, today: app.today(), txs: householdTxs(), categories: app.store.list('categories'), budgets: app.store.list('budgets'), recurring: app.store.list('recurring') });
   const t = r.total;
   const wrap = h('div', null,
     h('div', { class: 'month-switch' },
@@ -55,7 +55,7 @@ function monthly(root) {
 
 function yearly(root) {
   const year = st.year;
-  const r = yearlyBudgetReport({ year, today: app.today(), txs: txs(), categories: app.store.list('categories'), budgets: app.store.list('budgets') });
+  const r = yearlyBudgetReport({ year, today: app.today(), txs: householdTxs(), categories: app.store.list('categories'), budgets: app.store.list('budgets') });
   const t = r.total;
   const wrap = h('div', null,
     h('div', { class: 'month-switch' },

@@ -3,7 +3,7 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { pageHeader, card, field, moneyInput, toggle, toast, kpi, segmented, table, iconButton } from '../ui/components.js';
 import { lineChart } from '../ui/charts.js';
-import { app, txs } from '../services.js';
+import { app, householdTxs } from '../services.js';
 import { simulateAll } from '../core/forecast.js';
 import { netWorthAt, byMonth, lastMonths } from '../core/ledger.js';
 import { formatYen, formatYenShort } from '../core/money.js';
@@ -13,7 +13,7 @@ import { defaultForecast } from '../core/schema.js';
 const st = { scenario: 'standard' };
 
 function currentAssets() {
-  const nw = netWorthAt(app.store.list('accounts'), txs(), app.store.list('valuations'), app.today());
+  const nw = netWorthAt(app.store.list('accounts'), householdTxs(), app.store.list('valuations'), app.today());
   return { invest: Math.max(0, nw.groups.invest), cash: nw.groups.cash + nw.groups.other };
 }
 
@@ -76,7 +76,7 @@ function render() {
   const fillFromActual = () => {
     const end = addMonths(periodOf(app.today()), -1);
     const months = lastMonths(end, 12);
-    const bm = byMonth(txs(), months);
+    const bm = byMonth(householdTxs(), months);
     const inc = months.reduce((s, m) => s + bm.get(m).income, 0);
     const exp = months.reduce((s, m) => s + bm.get(m).expense, 0);
     f.income.value = inc.toLocaleString();

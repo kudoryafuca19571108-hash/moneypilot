@@ -12,7 +12,7 @@ import { download } from '../ui/dom.js';
 import { normalizeStartDay, setPeriodStartDay, periodRangeJa } from '../core/dates.js';
 
 const LABEL = Object.fromEntries(DASHBOARD_WIDGETS);
-const STORE_LABEL = { accounts: '口座', categories: 'カテゴリ', transactions: '取引', recurring: '定期取引', templates: 'テンプレート', budgets: '予算', valuations: '評価額', holdings: '保有銘柄', dividends: '配当金', bonuses: 'ボーナス', rules: '分類ルール', attachments: '添付', payslips: '給与明細' };
+const STORE_LABEL = { accounts: '口座', categories: 'カテゴリ', transactions: '取引', recurring: '定期取引', templates: 'テンプレート', budgets: '予算', valuations: '評価額', holdings: '保有銘柄', dividends: '配当金', bonuses: 'ボーナス', rules: '分類ルール', attachments: '添付', payslips: '給与明細', insurances: '保険' };
 
 function render(params) {
   const s = app.store.settings;
@@ -90,7 +90,7 @@ function render(params) {
   const cacheBtn = h('button', { type: 'button', class: 'btn', id: 'btn-clear-cache', hidden: true, onclick: () => clearAppCache(cacheItem, cacheBtn) }, icon('trash', { size: 18 }), 'アプリのキャッシュを削除');
   if (!isAndroidApp) refreshCacheInfo(cacheItem, cacheBtn);
   const stored = h('ul', { class: 'bullet small', id: 'stored-data-list' },
-    h('li', null, `家計データ・設定: このブラウザの IndexedDB「moneypilot」（${total.toLocaleString('ja-JP')} 件）`),
+    h('li', null, `家計データ・設定・保険の書類: このブラウザの IndexedDB「moneypilot」（${total.toLocaleString('ja-JP')} 件）`),
     cacheItem,
     h('li', null, '使っていない保存場所: localStorage・sessionStorage・Cookie'),
     h('li', null, '一時データ: 読み込んだ PDF・CSV・JSON は画面の中（メモリ）だけで処理し、保存しません。書き出すファイルの一時 URL は 10 秒後に破棄します。'));

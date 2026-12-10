@@ -177,7 +177,7 @@ export function makeBalanceCalculator(accounts, txs, valuations) {
 export function netWorthFrom(accounts, balanceOf) {
   const r = { assets: 0, liabilities: 0, net: 0, groups: { cash: 0, invest: 0, other: 0, debt: 0 } };
   for (const a of accounts) {
-    if (!a.includeInNetWorth) continue;
+    if (!a.includeInNetWorth || a.book === 'allowance') continue; // おこづかいの口座は家計の資産に含めない（js/core/books.js）
     const b = balanceOf(a.id);
     const info = ACCOUNT_TYPES[a.type];
     if (info.cls === 'liability') {

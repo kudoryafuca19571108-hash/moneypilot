@@ -4,7 +4,7 @@
 import { STORES } from './schema.js';
 
 export const DB_NAME = 'moneypilot';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 // DB_VERSION 1 で作成したストア（以後のバージョンで追加したストアは upgrade() の各段階で作る）
 const STORES_V1 = STORES.slice(0, STORES.indexOf('attachments') + 1);
@@ -25,7 +25,10 @@ function upgrade(db, oldVersion, tx) {
   if (oldVersion < 2) {
     db.createObjectStore('payslips', { keyPath: 'id' }); // 給与明細（v0.3.0）
   }
-  // if (oldVersion < 3) { ... 新しいストアやインデックスの追加 ... }
+  if (oldVersion < 3) {
+    db.createObjectStore('insurances', { keyPath: 'id' }); // 保険（v0.10.0）
+  }
+  // if (oldVersion < 4) { ... 新しいストアやインデックスの追加 ... }
   void tx;
 }
 

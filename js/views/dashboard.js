@@ -3,7 +3,7 @@ import { h } from '../ui/dom.js';
 import { icon, logo } from '../ui/icons.js';
 import { card, kpi, progress, amountEl, empty, badge } from '../ui/components.js';
 import { barChart, lineChart, donut } from '../ui/charts.js';
-import { app, txs, catIndex, accountName, backupStatus, currentYm } from '../services.js';
+import { app, householdTxs, catIndex, accountName, backupStatus, currentYm } from '../services.js';
 import { addMonths, formatYmJa, formatPeriodJa, formatDateJa, ymParts, periodOf } from '../core/dates.js';
 import { monthSummary, byCategory, byMonth, netWorthSeries, netWorthAt, lastMonths, changeRate } from '../core/ledger.js';
 import { monthlyBudgetReport } from '../core/budget.js';
@@ -21,7 +21,7 @@ function render() {
   const store = app.store;
   const today = app.today();
   const ym = currentYm();
-  const all = txs();
+  const all = householdTxs(); // 家計の帳簿だけ（おこづかいは別枠）
   const cur = monthSummary(all, ym);
   const prev = monthSummary(all, addMonths(ym, -1));
   const lastYear = monthSummary(all, addMonths(ym, -12));

@@ -8,6 +8,7 @@ import { generateDue } from './core/recurring.js';
 import { buildBackup, backupFileName, encryptBackup } from './core/backup.js';
 import { toCSV } from './core/csv.js';
 import { categoryIndex } from './core/ledger.js';
+import { bookView, bookOf } from './core/books.js';
 import { toast } from './ui/components.js';
 import { download } from './ui/dom.js';
 
@@ -20,6 +21,26 @@ export const app = {
 
 export const txs = () => app.store.list('transactions');
 
+// ---- 帳簿（家計／おこづかい）。集計用の取引は帳簿ごとに分ける（js/core/books.js）
+const catIf = (id) => (id && app.store.get('categories', id) ? id : null);
+/** 家計から見た取引（おこづかいへ渡した額は支出、おこづかいの中の使い道は含めない）。集計専用 */
+export const householdTxs = memoByRev(() => bookView(txs(), app.store.list('accounts'), 'household', {
+  outCategoryId: catIf(app.store.settings.allowance?.categoryId), inCategoryId: catIf('cat_i_inother_2'),
+}));
+/** おこづかいから見た取引（受け取りは収入、使い道は支出、家計へ戻した額は支出）。集計専用 */
+export const allowanceTxs = memoByRev(() => bookView(txs(), app.store.list('accounts'), 'allowance', { inCategoryId: catIf('cat_i_inother_1') }));
+export const allowanceAccounts = () => app.store.list('accounts').filter((a) => bookOf(a) === 'allowance');
+
+function memoByRev(fn) {
+  let rev = -1;
+  let store = null;
+  let val;
+  return () => {
+    if (store !== app.store || rev !== app.store.rev) { val = fn(); rev = app.store.rev; store = app.store; }
+    return val;
+  };
+}
+
 export function activeAccounts() {
   return app.store.list('accounts').filter((a) => !a.archived).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ja'));
 }
@@ -29,7 +50,7 @@ export function accountOptions({ includeArchived = false, filter } = {}) {
     .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ja'));
   const groups = {};
   for (const a of list) {
-    const g = ACCOUNT_GROUP_LABEL[ACCOUNT_TYPES[a.type].group];
+    const g = bookOf(a) === 'allowance' ? 'おこづかい' : ACCOUNT_GROUP_LABEL[ACCOUNT_TYPES[a.type].group];
     (groups[g] ??= []).push({ value: a.id, label: a.name + (a.archived ? '（非表示）' : '') });
   }
   return Object.entries(groups).map(([group, options]) => ({ group, options }));
@@ -59,9 +80,10 @@ export async function saveTransaction(tx, { silent = false } = {}) {
   if (rec.type !== 'transfer') rec.toAccountId = null;
   else rec.categoryId = null;
   await app.store.commit([{ store: 'transactions', put: rec }], { label: isNew ? '取引の追加' : '取引の編集' });
-  // 最後に使った口座を記憶（次回入力の初期値）
-  const last = { ...(app.store.settings.lastAccount ?? {}), [rec.type]: rec.accountId };
-  if (rec.type === 'transfer') last.transferTo = rec.toAccountId;
+  // 最後に使った口座を記憶（次回入力の初期値）。おこづかいの口座は家計の入力の既定にしない
+  const last = { ...(app.store.settings.lastAccount ?? {}) };
+  if (bookOf(app.store.get('accounts', rec.accountId)) === 'household') last[rec.type] = rec.accountId;
+  if (rec.type === 'transfer' && bookOf(app.store.get('accounts', rec.toAccountId)) === 'household') last.transferTo = rec.toAccountId;
   if (JSON.stringify(last) !== JSON.stringify(app.store.settings.lastAccount)) await app.store.updateSettings({ lastAccount: last });
   if (!silent) toast(isNew ? `${TX_TYPE_LABEL[rec.type]}を登録しました` : '取引を更新しました', { action: undoAction });
   return rec;

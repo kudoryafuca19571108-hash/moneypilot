@@ -2,18 +2,21 @@
 import { h, clear } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { pageHeader, amountEl, empty, select, field, openSheet, confirmDialog, toast, kpi, iconButton, badge } from '../ui/components.js';
-import { app, txs, catIndex, accountName, accountOptions, categoryOptions, deleteTransactions, exportTransactionsCsv, undoAction, currentYm } from '../services.js';
+import { app, txs, householdTxs, allowanceTxs, catIndex, accountName, accountOptions, categoryOptions, deleteTransactions, exportTransactionsCsv, undoAction, currentYm } from '../services.js';
 import { addMonths, formatYmJa, formatDateJa, periodOf, periodRangeJa, isValidYm } from '../core/dates.js';
 import { summarize } from '../core/ledger.js';
 import { formatYen } from '../core/money.js';
 import { normPayee } from '../core/suggest.js';
+import { bookIndex, touchesBook } from '../core/books.js';
 
 const state = { ym: null, q: '', type: '', accountId: '', categoryId: '', sort: 'date-desc', excluded: '', selecting: false, selected: new Set(), all: false };
 
 function filtered() {
   const idx = catIndex();
   const q = normPayee(state.q);
-  let list = txs().filter((t) => (state.all || periodOf(t.date) === state.ym));
+  // 家計の帳簿の取引だけを表示する（おこづかいの中の取引は「おこづかい」画面）。口座で絞り込んだときはその口座の取引
+  const of = bookIndex(app.store.list('accounts'));
+  let list = txs().filter((t) => (state.all || periodOf(t.date) === state.ym) && (state.accountId || touchesBook(t, 'household', of)));
   if (state.type) list = list.filter((t) => t.type === state.type);
   if (state.accountId) list = list.filter((t) => t.accountId === state.accountId || t.toAccountId === state.accountId);
   if (state.categoryId) list = list.filter((t) => t.categoryId === state.categoryId || idx.majorOf(t.categoryId)?.id === state.categoryId);
@@ -37,7 +40,9 @@ function render(params) {
   const root = h('div', { class: 'page' });
   const idx = catIndex();
   const list = filtered();
-  const sum = summarize(list);
+  // 収入・支出は帳簿から見た値（家計 → おこづかいの振替は家計の支出）
+  const view = new Map((state.accountId && app.store.get('accounts', state.accountId)?.book === 'allowance' ? allowanceTxs() : householdTxs()).map((t) => [t.id, t]));
+  const sum = summarize(list.map((t) => view.get(t.id)).filter(Boolean));
 
   root.append(pageHeader('収支', { actions: [
     iconButton('download', 'CSV で出力（表示中の取引）', () => exportTransactionsCsv(list)),
@@ -93,7 +98,7 @@ function render(params) {
     const sub = t.type === 'transfer' ? `${accountName(t.accountId)} → ${accountName(t.toAccountId)}` : `${idx2.nameOf(t.categoryId)} ・ ${accountName(t.accountId)}`;
     const check = state.selecting ? h('input', { type: 'checkbox', class: 'row-check', checked: state.selected.has(t.id), 'aria-label': `${title} を選択`, onchange: (e) => { if (e.target.checked) state.selected.add(t.id); else state.selected.delete(t.id); drawBulk(); } }) : null;
     const body = h('div', { class: 'tx-main' },
-      h('div', { class: 'tx-title' }, title, t.excluded && badge('対象外', 'muted'), t.linkId && badge(t.linkId.kind === 'dividend' ? '配当連携' : '賞与連携', 'info'), t.recurringId && badge('定期', 'muted')),
+      h('div', { class: 'tx-title' }, title, t.excluded && badge('対象外', 'muted'), t.linkId && badge(t.linkId.kind === 'dividend' ? '配当連携' : '賞与連携', 'info'), t.recurringId && badge('定期', 'muted'), t.type === 'transfer' && app.store.get('accounts', t.toAccountId)?.book !== app.store.get('accounts', t.accountId)?.book && badge('おこづかい', 'info')),
       h('div', { class: 'tx-sub' }, sub, t.memo && h('span', { class: 'tx-memo' }, ` ・ ${t.memo}`)));
     const content = [check, h('span', { class: ['tx-icon', `tx-${t.type}`] }, icon(t.type === 'income' ? 'arrowDown' : t.type === 'expense' ? 'arrowUp' : 'swap', { size: 18 })), body, amountEl(t.amount, { type: t.type })];
     if (state.selecting) return h('li', null, h('label', { class: 'tx-row' }, content));

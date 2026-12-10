@@ -82,9 +82,16 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 | dividends | holdingId, code, name, accountId, date, gross, tax, net, reinvest, txId(連携取引) |
 | bonuses | title, payDate, plannedGross, plannedNet, actualGross, actualNet, accountId, allocations[{key,label,planned,actual}], txId, payslipId（反映した賞与明細。v0.6.0。あれば実績は明細が正で、収入取引は明細側の 1 件だけ） |
 | rules | pattern, match(contains/startsWith/equals), type, categoryId, priority |
-| attachments | 予約（Phase 4: レシート画像など） |
+| attachments | 保険の書類（v0.10.0）: ownerType('insurance'), ownerId, name, mime(image/jpeg・png・webp・application/pdf), size(バイト。8MB まで), data(base64), createdAt。写真は長辺 2400px の JPEG に縮小して保存 |
 | payslips | kind('salary'\|'bonus'), month('YYYY-MM' 明細の年月), payDate, gross(総支給額), payMemo(支給内訳のメモ), deductions[{name, amount}](控除。名前は明細の表記), net(差引支給額), accountId, txId(連携取引), txAdopted(既存取引を紐付けた場合 true。明細削除時は取引を残す), memo。v0.3.0（スキーマ 2・DB バージョン 2）で追加 |
-| meta | schemaVersion, settings（payslipLabels: 給与明細 PDF の項目名 → 分類の学習結果、payslipTemplates: 給与明細の書式テンプレート [{id, name, kind, cells:[{x0,y0,x1,y1(PDF 座標), cls, label}]}]、monthStartDay: 集計月の開始日 1〜28、dividendCalendarAccounts: 配当カレンダーの「証券会社:区分」→ 口座 ID を含む）, createdAt, lastBackupAt |
+| insurances | name, company, kind(life・medical・cancer・income・education・pension・auto・fire・accident・other), status('active'\|'ended'), policyNo, contractor, insured, beneficiary, startDate, endDate, coverage, premium(1 回あたり), cycle('month'\|'half'\|'year'\|'once'), payDay, payMonth, accountId, categoryId, recurringId(保険料の定期取引。recurring 側は insuranceId), agent, memo。v0.10.0（スキーマ 3・DB バージョン 3）で追加 |
+| meta | schemaVersion, settings（payslipLabels: 給与明細 PDF の項目名 → 分類の学習結果、payslipTemplates: 給与明細の書式テンプレート [{id, name, kind, cells:[{x0,y0,x1,y1(PDF 座標), cls, label}]}]、monthStartDay: 集計月の開始日 1〜28、dividendCalendarAccounts: 配当カレンダーの「証券会社:区分」→ 口座 ID、allowance.categoryId: 家計からおこづかいへ渡した額を家計で数える支出カテゴリ を含む）, createdAt, lastBackupAt |
+
+### 帳簿（家計／おこづかい。v0.10.0）
+
+- 口座の `book`（'household' | 'allowance'。未設定は家計）で帳簿を決める。取引そのものは帳簿を持たない。
+- 集計（収支・予算・分析・ホーム・シミュレーション・資産画面の月別増減）は `services.householdTxs()`（`js/core/books.js` の `bookView`）を使う。帳簿をまたぐ振替は、出ていく帳簿では支出、入ってくる帳簿では収入に変換する（元の取引は変えない。変換したものは編集に使わない）。
+- 口座の残高は元の取引（振替のまま）で計算する。おこづかいの口座は `netWorthFrom` で純資産から除く。
 
 ## 3. 計算ルール
 

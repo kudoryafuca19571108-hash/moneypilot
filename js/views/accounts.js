@@ -8,14 +8,15 @@ import { newId } from '../core/ids.js';
 import { isValidDate } from '../core/dates.js';
 
 function render(params) {
-  if (params.new || params.id) return editForm(params.id ? app.store.get('accounts', params.id) : null);
+  if (params.new || params.id) return editForm(params.id ? app.store.get('accounts', params.id) : null, params);
   const list = app.store.list('accounts').sort((a, b) => a.order - b.order);
   const root = h('div', { class: 'page' }, pageHeader('口座管理', { back: '#/more', actions: [h('a', { class: 'btn btn-small btn-primary', href: '#/accounts?new=1' }, icon('plus', { size: 16 }), '追加')] }));
   if (!list.length) { root.append(empty('口座がありません')); return root; }
-  for (const g of ['cash', 'invest', 'other', 'debt']) {
-    const items = list.filter((a) => ACCOUNT_TYPES[a.type].group === g);
+  for (const g of ['cash', 'invest', 'other', 'debt', 'allowance']) {
+    // おこづかいの口座は家計とは別のまとまりで表示する（js/core/books.js）
+    const items = g === 'allowance' ? list.filter((a) => a.book === 'allowance') : list.filter((a) => a.book !== 'allowance' && ACCOUNT_TYPES[a.type].group === g);
     if (!items.length) continue;
-    root.append(card(ACCOUNT_GROUP_LABEL[g], h('ul', { class: 'manage-list' }, items.map((a, i) => h('li', { class: a.archived && 'archived' },
+    root.append(card(g === 'allowance' ? 'おこづかい（家計とは別枠）' : ACCOUNT_GROUP_LABEL[g], h('ul', { class: 'manage-list' }, items.map((a, i) => h('li', { class: a.archived && 'archived' },
       h('a', { class: 'manage-main', href: `#/accounts?id=${encodeURIComponent(a.id)}` }, h('strong', null, a.name), h('small', null, ACCOUNT_TYPES[a.type].label, a.institution ? ` ・ ${a.institution}` : '')),
       a.archived && badge('非表示', 'muted'),
       iconButton('arrowUp', '上へ', () => move(items, i, -1)),
@@ -33,9 +34,9 @@ async function move(items, i, d) {
   await app.store.commit(arr.map((a, k) => ({ store: 'accounts', put: { ...a, order: base + k } })), { undoable: false });
 }
 
-function editForm(a) {
+function editForm(a, params = {}) {
   const isNew = !a;
-  const d = a ? structuredClone(a) : normalizeAccount({ id: newId('acc'), name: '', type: 'bank', order: app.store.list('accounts').length, openingDate: app.today() });
+  const d = a ? structuredClone(a) : normalizeAccount({ id: newId('acc'), name: '', type: params.book === 'allowance' ? 'cash' : 'bank', book: params.book, includeInNetWorth: params.book !== 'allowance', order: app.store.list('accounts').length, openingDate: app.today() });
   const isDebt = () => ACCOUNT_TYPES[type.value].cls === 'liability';
   const name = h('input', { class: 'input', value: d.name, maxlength: 60, required: true, placeholder: '例: ○○銀行 普通' });
   const type = select(Object.entries(ACCOUNT_TYPES).map(([value, t]) => ({ value, label: `${t.label}（${ACCOUNT_GROUP_LABEL[t.group]}）` })), d.type, { onchange: () => { syncType(); } });
@@ -43,6 +44,7 @@ function editForm(a) {
   const opening = moneyInput(Math.abs(d.openingBalance));
   const openingDate = h('input', { class: 'input', type: 'date', value: d.openingDate });
   const valuation = select([{ value: 'flow', label: '取引から計算（現金・預金向け）' }, { value: 'snapshot', label: '評価額を記録（株式・投信向け）' }], d.valuation);
+  const book = select([{ value: 'household', label: '家計' }, { value: 'allowance', label: 'おこづかい（家計の収支・資産とは別枠）' }], d.book ?? 'household');
   let include = d.includeInNetWorth;
   let archived = d.archived;
   const note = h('textarea', { class: 'input', rows: 2, maxlength: 500 });
@@ -67,7 +69,7 @@ function editForm(a) {
     if (!isValidDate(openingDate.value)) { toast('開始日を入力してください', { type: 'error' }); return; }
     const rec = normalizeAccount({
       ...d, name: name.value.trim(), type: type.value, institution: inst.value.trim(), openingBalance: isDebt() ? -Math.abs(amt) : amt,
-      openingDate: openingDate.value, valuation: valuation.value, includeInNetWorth: include, archived, note: note.value,
+      openingDate: openingDate.value, valuation: valuation.value, book: book.value, includeInNetWorth: include, archived, note: note.value,
       card: type.value === 'credit_card' ? { closingDay: clampDay(closing.value), paymentDay: clampDay(payDay.value), paymentMonthOffset: Number(payOffset.value), paymentAccountId: payAcc.value || null } : null,
     });
     try {
@@ -82,6 +84,7 @@ function editForm(a) {
     pageHeader(isNew ? '口座を追加' : '口座を編集', { back: '#/accounts' }),
     card(null, h('div', null,
       field('口座名', name), field('種別', type), field('金融機関', inst),
+      field('帳簿', book, { hint: 'おこづかいの口座の入出金は、家計の収支・予算・分析・純資産に含めません（家計から移した額は家計の支出「おこづかい」）' }),
       h('div', { class: 'grid-2' }, h('label', { class: 'field' }, openingLabel, opening), field('開始日', openingDate, { hint: 'この日以降の残高に開始残高を含めます' })),
       field('残高の計算方法', valuation, { hint: '評価額を記録する口座でも、記録日以降の入出金は自動で反映します' }),
       cardBox,
