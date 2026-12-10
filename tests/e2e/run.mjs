@@ -682,6 +682,7 @@ test('配当カレンダーの出力を読み込んで保有銘柄に反映（�
   const sheet = page.locator('.sheet');
   assert.match(await sheet.innerText(), /楽天証券・NISA（1 銘柄）[\s\S]*楽天証券・課税口座（1 銘柄）[\s\S]*SBI証券・課税口座（1 銘柄）/);
   assert.match(await page.locator('#divcal-summary').innerText(), /追加 3 件・更新 0 件/);
+  assert.doesNotMatch(await page.locator('#divcal-preview').innerText(), /null/); // 表示しない欄が「null」と出ない
   // 楽天の課税口座は NISA と同じ新規口座にまとめる → 口座は 2 つ作られる
   await sheet.locator('select[data-group="rakuten:taxable"]').selectOption({ index: 0 });
   await sheet.getByRole('button', { name: '取り込む' }).click();
@@ -690,16 +691,26 @@ test('配当カレンダーの出力を読み込んで保有銘柄に反映（�
   await waitText(assets, /9901 テスト電機\s*NISA/);
   assert.match(await assets.innerText(), /楽天証券（NISA）/);
   assert.match(await assets.innerText(), /SBI証券（課税口座）/);
-  assert.match(await assets.innerText(), /現在値未入力/);
-  // 予想配当: 100×50 + 200×10 + 0 = 7,000
-  assert.match(await assets.innerText(), /予想年間配当（税引前）\s*¥7,000/);
+  // 取得額: 100×1,000 + 200×500 + 10×2,000 = 220,000、予想配当: 100×50 + 200×10 + 0 = 7,000
+  assert.match(await assets.innerText(), /取得額合計\s*¥220,000/);
+  assert.match(await assets.innerText(), /予想年間配当\s*¥7,000/);
+  assert.match(await assets.innerText(), /取得利回り\s*3\.18%/);
+  assert.doesNotMatch(await assets.innerText(), /現在値|null/);
+  // 取り込み先の口座の残高 = 取得額の合計（楽天証券（NISA）は 100×1,000）
+  await waitText(page.locator('.acc-groups'), /楽天証券（NISA）[\s\S]*?¥100,000/);
   // 再取り込み: 数量・取得単価の更新 1、変更なし 1、削除候補 1（前回の口座の対応を覚えている）
   await importFile(f2);
   assert.match(await page.locator('#divcal-summary').innerText(), /追加 0 件・更新 1 件・変更なし 1 件・削除候補 1 件/);
   assert.match(await page.locator('#divcal-preview').innerText(), /数量 100→150、取得単価 1,000→1,100/);
   await sheet.getByRole('button', { name: '取り込む' }).click();
   await waitText(page.locator('.toast-msg').last(), /追加 0・更新 1/);
-  await waitText(assets, /予想年間配当（税引前）\s*¥9,500/);
+  await waitText(assets, /予想年間配当\s*¥9,500/);
+  assert.match(await assets.innerText(), /取得額合計\s*¥265,000/);
+  await waitText(page.locator('.acc-groups'), /楽天証券（NISA）[\s\S]*?¥165,000/);
+  // 同じ日に2回取り込んでも、残高の記録は口座ごとに1件
+  await page.locator('.acc-row', { hasText: '楽天証券（NISA）' }).click();
+  assert.equal(await page.locator('.sheet .plain-list li').count(), 1);
+  await page.locator('.sheet').last().getByRole('button', { name: '閉じる' }).click();
   assert.doesNotMatch(await assets.innerText(), /テスト食品/);
   // 元に戻す
   await page.locator('.toast').last().getByRole('button', { name: '元に戻す' }).click();

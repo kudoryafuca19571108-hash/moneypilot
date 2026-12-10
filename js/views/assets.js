@@ -1,7 +1,7 @@
 // 資産・負債。口座残高（取引から計算 + 評価額で補正）、推移・構成比・月別増減、保有銘柄。
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
-import { pageHeader, card, kpi, openSheet, field, moneyInput, select, toast, confirmDialog, empty, segmented, badge, iconButton, table } from '../ui/components.js';
+import { pageHeader, card, kpi, openSheet, field, moneyInput, select, toggle, toast, confirmDialog, empty, segmented, badge, iconButton, table } from '../ui/components.js';
 import { lineChart, barChart, donut } from '../ui/charts.js';
 import { app, txs, accountOptions, undoAction, currentYm } from '../services.js';
 import { makeBalanceCalculator, netWorthFrom, netWorthSeries, lastMonths, byMonth } from '../core/ledger.js';
@@ -15,9 +15,11 @@ import { newId } from '../core/ids.js';
 
 const view = { range: 12 };
 
-export function holdingValue(hd) {
-  return Math.round((hd.shares || 0) * (hd.price || 0));
+// 保有銘柄は取得額（数量 × 平均取得単価）で管理する。現在値（時価）は使わない（保存済みの値は残す）。
+export function holdingCost(hd) {
+  return Math.round((hd.shares || 0) * (hd.avgCost || 0));
 }
+const holdingDividend = (hd) => Math.round((hd.shares || 0) * (hd.dividendPerShare || 0));
 
 function render() {
   const store = app.store;
@@ -100,41 +102,47 @@ function render() {
 
 function holdingsCard(accounts) {
   const store = app.store;
-  const hs = store.list('holdings').sort((a, b) => holdingValue(b) - holdingValue(a));
-  const total = hs.reduce((s, x) => s + holdingValue(x), 0);
-  // 評価損益は現在値が入力済みの銘柄だけで計算（未入力の銘柄を「評価額 0 円」として損失に数えない）
-  const unpriced = hs.filter((x) => !(x.price > 0) && x.shares > 0);
-  const cost = hs.filter((x) => x.price > 0).reduce((s, x) => s + Math.round((x.shares || 0) * (x.avgCost || 0)), 0);
-  const expDiv = hs.reduce((s, x) => s + Math.round((x.shares || 0) * (x.dividendPerShare || 0)), 0);
-  const expDivPriced = hs.filter((x) => x.price > 0).reduce((s, x) => s + Math.round((x.shares || 0) * (x.dividendPerShare || 0)), 0);
+  const hs = store.list('holdings').sort((a, b) => holdingCost(b) - holdingCost(a));
+  const cost = hs.reduce((s, x) => s + holdingCost(x), 0);
+  const expDiv = hs.reduce((s, x) => s + holdingDividend(x), 0);
   const body = hs.length ? h('div', null,
-    h('div', { class: 'kpi-row kpi-3' }, kpi('評価額合計', formatYen(total), { sub: unpriced.length ? `現在値未入力 ${unpriced.length} 銘柄を除く` : '' }), hs.some((x) => x.price > 0) ? kpi('評価損益', formatYen(total - cost, { sign: true }), { tone: total >= cost ? 'pos' : 'neg', sub: cost ? formatPct((total - cost) / cost) : '' }) : kpi('評価損益', '—', { sub: '現在値を入力すると計算します' }), kpi('予想年間配当（税引前）', formatYen(expDiv), { sub: total ? `利回り ${formatPct(expDivPriced / total, 2)}` : '' })),
-    table(['銘柄', '数量', '評価額', '損益', '予想配当'], hs.map((x) => {
-      const v = holdingValue(x);
-      const c = Math.round((x.shares || 0) * (x.avgCost || 0));
-      const priced = x.price > 0;
+    h('div', { class: 'kpi-row kpi-3' },
+      kpi('取得額合計', formatYen(cost), { sub: '数量 × 平均取得単価' }),
+      kpi('予想年間配当', formatYen(expDiv), { sub: '税引前' }),
+      kpi('取得利回り', cost ? formatPct(expDiv / cost, 2) : '—', { sub: '予想配当 ÷ 取得額' })),
+    table(['銘柄', '数量', '取得額', '予想配当', '利回り'], hs.map((x) => {
+      const c = holdingCost(x);
+      const d = holdingDividend(x);
       return { cells: [
         h('span', null, h('button', { type: 'button', class: 'link-btn', onclick: () => holdingSheet(x) }, x.code ? `${x.code} ` : '', x.name), x.taxType === 'nisa' ? [' ', badge('NISA', 'info')] : null),
-        x.shares.toLocaleString('ja-JP'), priced ? formatYen(v) : h('span', { class: 'muted' }, '現在値未入力'), priced ? h('span', { class: v >= c ? 'tone-pos' : 'tone-neg' }, formatYen(v - c, { sign: true })) : '—', formatYen(Math.round(x.shares * (x.dividendPerShare || 0))),
+        x.shares.toLocaleString('ja-JP'), formatYen(c), formatYen(d), c ? formatPct(d / c, 2) : '—',
       ] };
     }), { numeric: [1, 2, 3, 4] }),
     h('div', { class: 'form-actions' }, [...new Set(hs.map((x) => x.accountId).filter(Boolean))].map((accId) => {
       const a = store.get('accounts', accId);
-      return a && h('button', { type: 'button', class: 'btn btn-small', onclick: () => recordFromHoldings(a) }, icon('check', { size: 16 }), `${a.name} の評価額として記録`);
-    }))) : empty('保有銘柄はまだありません。株式・投資信託を登録すると評価額と予想配当を集計できます。');
+      return a && h('button', { type: 'button', class: 'btn btn-small', onclick: () => recordFromHoldings(a) }, icon('check', { size: 16 }), `${a.name} の残高を取得額で記録`);
+    }))) : empty('保有銘柄はまだありません。「配当カレンダーから読み込む」で取り込むと、取得額と予想配当を集計できます。');
   return card('保有銘柄（株式・投資信託）', h('div', null, body,
     h('div', { class: 'form-actions' }, h('button', { type: 'button', class: 'btn btn-small', id: 'btn-divcal-import', onclick: importDividendCalendar }, icon('upload', { size: 16 }), '配当カレンダーから読み込む'))),
   { action: h('button', { type: 'button', class: 'btn btn-small', onclick: () => holdingSheet(null) }, icon('plus', { size: 16 }), '銘柄を追加') });
 }
 
+/** 口座の保有銘柄の取得額の合計 */
+const accountHoldingCost = (accountId, holdings) => holdings.filter((x) => x.accountId === accountId).reduce((s, x) => s + holdingCost(x), 0);
+
+/** その日の評価額記録（取得額）を作る。同じ日に記録済みなら置き換える（1 日 1 件） */
+function costValuationOp(accountId, value, note) {
+  const today = app.today();
+  const same = app.store.list('valuations').find((v) => v.accountId === accountId && v.date === today && v.source === 'holdings-cost');
+  return { store: 'valuations', put: { ...(same ?? {}), id: same?.id ?? newId('val'), accountId, date: today, value, note, source: 'holdings-cost' } };
+}
+
 async function recordFromHoldings(a) {
-  const hs = app.store.list('holdings').filter((x) => x.accountId === a.id);
-  const v = hs.reduce((s, x) => s + holdingValue(x), 0);
-  const unpriced = hs.filter((x) => !(x.price > 0) && x.shares > 0).length;
-  const ok = await confirmDialog(`${a.name} の本日の評価額を ${formatYen(v)}（保有銘柄の合計）として記録しますか？`, { detail: `${unpriced ? `現在値が未入力の銘柄が ${unpriced} 件あり、合計に含まれていません。\n` : ''}口座内の現金（買付余力）がある場合は、記録後に評価額を修正してください。` });
+  const v = accountHoldingCost(a.id, app.store.list('holdings'));
+  const ok = await confirmDialog(`${a.name} の本日の残高を ${formatYen(v)}（保有銘柄の取得額の合計）として記録しますか？`, { detail: '口座内の現金（買付余力）がある場合は、記録後に評価額を修正してください。' });
   if (!ok) return;
-  await app.store.commit([{ store: 'valuations', put: { id: newId('val'), accountId: a.id, date: app.today(), value: v, note: '保有銘柄から計算' } }], { label: '評価額の記録' });
-  toast('評価額を記録しました', { action: undoAction });
+  await app.store.commit([costValuationOp(a.id, v, '保有銘柄の取得額')], { label: '評価額の記録' });
+  toast('残高を記録しました', { action: undoAction });
 }
 
 export function holdingSheet(x) {
@@ -148,8 +156,6 @@ export function holdingSheet(x) {
   const acc = select([{ value: '', label: '（未設定）' }, ...accountOptions({ filter: (a) => ACCOUNT_TYPES[a.type].group === 'invest' })], d.accountId ?? '');
   const shares = num(d.shares);
   const avg = num(d.avgCost);
-  const price = num(d.price);
-  const priceDate = h('input', { class: 'input', type: 'date', value: d.priceDate ?? '' });
   const dps = num(d.dividendPerShare);
   const note = h('input', { class: 'input', value: d.note ?? '', maxlength: 200 });
   const toNum = (el) => { const v = Number(String(el.value).normalize('NFKC').replace(/,/g, '')); return Number.isFinite(v) && v >= 0 ? v : NaN; };
@@ -157,8 +163,7 @@ export function holdingSheet(x) {
     h('div', { class: 'grid-2' }, field('証券コード', code), field('銘柄名', name)),
     h('div', { class: 'grid-2' }, field('種類', cls), field('証券口座', acc)),
     field('口座区分', taxType, { hint: d.extKey ? '配当カレンダーから取り込んだ銘柄です。次回の取り込みで数量・取得単価・配当・口座は上書きされます' : '' }),
-    h('div', { class: 'grid-2' }, field('保有数量（株・口）', shares), field('平均取得単価（円）', avg)),
-    h('div', { class: 'grid-2' }, field('現在値（円）', price, { hint: '価格は手入力です（外部からの自動取得はしません）' }), field('価格の日付', priceDate)),
+    h('div', { class: 'grid-2' }, field('保有数量（株・口）', shares), field('平均取得単価（円）', avg, { hint: '取得額 = 数量 × 平均取得単価 で管理します' })),
     field('1株あたり年間配当（円・税引前）', dps), field('メモ', note)), {
     actions: [
       !isNew && { label: '削除', danger: true, onClick: async () => {
@@ -167,7 +172,7 @@ export function holdingSheet(x) {
       } },
       { label: 'キャンセル' },
       { label: '保存', primary: true, onClick: async () => {
-        const rec = { ...d, code: code.value.trim(), name: name.value.trim(), assetClass: cls.value, accountId: acc.value || null, taxType: taxType.value || null, shares: toNum(shares), avgCost: toNum(avg) || 0, price: toNum(price) || 0, priceDate: priceDate.value, dividendPerShare: toNum(dps) || 0, note: note.value };
+        const rec = { ...d, code: code.value.trim(), name: name.value.trim(), assetClass: cls.value, accountId: acc.value || null, taxType: taxType.value || null, shares: toNum(shares), avgCost: toNum(avg) || 0, dividendPerShare: toNum(dps) || 0, note: note.value };
         if (!rec.name) { toast('銘柄名を入力してください', { type: 'error' }); return false; }
         if (!Number.isFinite(rec.shares)) { toast('保有数量を正しく入力してください', { type: 'error' }); return false; }
         try { await app.store.commit([{ store: 'holdings', put: rec }], { label: isNew ? '銘柄の追加' : '銘柄の編集' }); } catch (e) { toast(e.message, { type: 'error' }); return false; }
@@ -298,12 +303,14 @@ async function importDividendCalendar() {
   const accName = (id) => (id?.startsWith('new:') ? newName(id.slice(4)) : store.get('accounts', id)?.name ?? '（未設定）');
   const removeChecks = new Map();
   const preview = h('div', { id: 'divcal-preview' });
+  let recordBalance = true;
   let plan;
   const fmtVal = (c, v) => (v == null ? '—' : c.field === 'accountId' ? accName(v) : c.field === 'taxType' ? TAX_TYPE_LABEL[v] ?? v : typeof v === 'number' ? v.toLocaleString('ja-JP') : String(v));
   const draw = () => {
     plan = planDividendCalendarImport(parsed, store.list('holdings'), accountOf, { newId });
     const line = (x, extra) => h('li', null, h('span', null, `${x.code} ${x.name}`), x.taxType === 'nisa' ? [' ', badge('NISA', 'info')] : null, extra ? h('span', { class: 'small muted' }, ` ${extra}`) : null);
-    preview.replaceChildren(
+    // replaceChildren は null を文字列 "null" として挿入するため、表示しない欄（null）を除く
+    preview.replaceChildren(...[
       h('p', { class: 'small', id: 'divcal-summary' }, `追加 ${plan.add.length} 件・更新 ${plan.update.length} 件・変更なし ${plan.unchanged.length} 件・削除候補 ${plan.remove.length} 件`),
       plan.add.length ? h('details', { open: true }, h('summary', null, `追加（${plan.add.length}）`), h('ul', { class: 'plain-list' }, plan.add.map((x) => line(x, `${x.shares.toLocaleString('ja-JP')}株 → ${accName(x.accountId)}`)))) : null,
       plan.update.length ? h('details', { open: true }, h('summary', null, `更新（${plan.update.length}）`), h('ul', { class: 'plain-list' }, plan.update.map((u) => line(u.after, u.changes.length ? u.changes.map((c) => `${c.label} ${fmtVal(c, c.from)}→${fmtVal(c, c.to)}`).join('、') : '配当カレンダーとひも付け')))) : null,
@@ -313,7 +320,7 @@ async function importDividendCalendar() {
           if (!removeChecks.has(x.id)) removeChecks.set(x.id, h('input', { type: 'checkbox', checked: true, 'data-remove': x.id }));
           return h('li', null, h('label', null, removeChecks.get(x.id), ` ${x.code} ${x.name}`));
         }))) : null,
-      parsed.skipped.length ? h('details', null, h('summary', { class: 'tone-warn' }, `読み取れなかった行（${parsed.skipped.length}）`), h('ul', { class: 'plain-list small' }, parsed.skipped.map((s) => h('li', null, s)))) : null);
+      parsed.skipped.length ? h('details', null, h('summary', { class: 'tone-warn' }, `読み取れなかった行（${parsed.skipped.length}）`), h('ul', { class: 'plain-list small' }, parsed.skipped.map((s) => h('li', null, s)))) : null].filter(Boolean));
   };
   const exported = parsed.exportedAt && !Number.isNaN(Date.parse(parsed.exportedAt)) ? new Date(parsed.exportedAt).toLocaleString('ja-JP') : '';
   const body = h('div', null,
@@ -322,7 +329,8 @@ async function importDividendCalendar() {
     groups.map((g) => field(`${g.label}（${g.count} 銘柄）`, sels.get(g.key))),
     h('h3', { class: 'sub-title' }, '内容'),
     preview,
-    h('p', { class: 'small muted' }, '数量・取得単価・年間の1株配当（税引前、支払予定の合計）・口座を反映します。現在値は配当カレンダーに無いため変更しません（新しい銘柄は未入力）。口座の評価額は「評価額として記録」で更新してください。'));
+    toggle('取り込み先の口座の残高を、保有銘柄の取得額の合計で記録する', recordBalance, (v) => { recordBalance = v; }),
+    h('p', { class: 'small muted' }, '数量・取得単価・年間の1株配当（税引前、支払予定の合計）・口座を反映します。保有銘柄は取得額（数量 × 平均取得単価）で管理します。口座内の現金（買付余力）は含まないため、ある場合は記録後に評価額を修正してください。'));
   draw();
   openSheet('配当カレンダーから読み込む', body, { wide: true, actions: [
     { label: 'キャンセル' },
@@ -340,6 +348,13 @@ async function importDividendCalendar() {
       for (const r of plan.add) ops.push({ store: 'holdings', put: fix(r) });
       for (const u of plan.update) ops.push({ store: 'holdings', put: fix(u.after) });
       for (const x of plan.remove) if (removeChecks.get(x.id)?.checked) ops.push({ store: 'holdings', del: x.id });
+      if (recordBalance) {
+        // 取り込み後の保有銘柄（既存の手入力分も含む）で、取り込み先の口座ごとに取得額の合計を残高として記録
+        const after = new Map(store.list('holdings').map((x) => [x.id, x]));
+        for (const op of ops) if (op.store === 'holdings') { if (op.del) after.delete(op.del); else after.set(op.put.id, op.put); }
+        const targets = new Set(groups.map((g) => fix({ accountId: accountOf(g.key) }).accountId));
+        for (const accId of targets) ops.push(costValuationOp(accId, accountHoldingCost(accId, [...after.values()]), '配当カレンダーの取り込み（取得額）'));
+      }
       if (!ops.length) { toast('変更はありません'); return true; }
       try {
         await store.commit(ops, { label: '配当カレンダーの取り込み' });
