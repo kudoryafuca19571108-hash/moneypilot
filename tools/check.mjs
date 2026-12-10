@@ -6,19 +6,25 @@
 //  - 未使用の import がない
 //  - 同梱ライブラリ（vendor/pdfjs）が SHA256SUMS と一致し、余分なファイルがない
 //  - Android 版: 権限（INTERNET 等）を宣言せず、OS の自動バックアップと平文通信を無効にしている
+//  - CSP が tools/csp.mjs の定義と一致し、SecurityGuard が最初のスクリプト（画面・pdf.js Worker・Service Worker）
+//  - リファラー送信なし・DNS 先読み off・翻訳 off・スペルチェック off
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cspString, readHtmlCsp, CSP_EXCEPTIONS, CSP_DIRECTIVES } from './csp.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
 const errors = [];
-const appJs = walk(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js'));
+const appJs = walk(path.join(ROOT, 'js')).filter((f) => /\.m?js$/.test(f));
+// 通信 API を包む SecurityGuard 自身は、通信 API の名前を含むので検査対象から外し、下で個別に確認する
+const GUARD = path.join(ROOT, 'js/security/guard.js');
 const shipped = [...appJs, path.join(ROOT, 'sw.js'), path.join(ROOT, 'index.html'), path.join(ROOT, 'css/app.css'), path.join(ROOT, 'manifest.webmanifest')];
 
 for (const f of shipped) {
+  if (f === GUARD) continue;
   const src = fs.readFileSync(f, 'utf8');
   const code = src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
   for (const [re, msg] of [
@@ -37,10 +43,37 @@ if (/<style|\sstyle="/.test(html)) errors.push('index.html: インラインス�
 const csp = html.match(/Content-Security-Policy" content="([^"]+)"/)?.[1] ?? '';
 for (const d of ["default-src 'none'", "script-src 'self'", "connect-src 'self'", "object-src 'none'", "base-uri 'none'"]) if (!csp.includes(d)) errors.push(`CSP に ${d} がありません`);
 if (/unsafe-inline|unsafe-eval|\*/.test(csp)) errors.push('CSP に unsafe-inline / unsafe-eval / * が含まれています');
+if (readHtmlCsp(html) !== cspString()) errors.push('index.html の CSP が tools/csp.mjs の定義と違います（node tools/csp.mjs --write で書き込む）');
+// 'none' 以外の許可には理由が必要（CSP_EXCEPTIONS）。README 5.3 の CSP 例外表と同じ内容であること
+{
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  for (const [k, v] of CSP_DIRECTIVES) {
+    if (v === "'none'") continue;
+    const ex = CSP_EXCEPTIONS.find((e) => e.directive === k && e.allow === v);
+    if (!ex) { errors.push(`tools/csp.mjs: ${k} ${v} の理由（CSP_EXCEPTIONS）がありません`); continue; }
+    if (!readme.includes(`| ${ex.directive} | ${ex.allow} | ${ex.feature} | ${ex.need} | ${ex.risk} |`)) errors.push(`README 5.3: CSP 例外表の ${k} が tools/csp.mjs の CSP_EXCEPTIONS と違います`);
+  }
+}
+
+// SecurityGuard とブラウザ機能の抑止
+const firstScript = html.match(/<script\b[^>]*>/)?.[0] ?? '';
+if (!/src="js\/security\/guard\.js"/.test(firstScript) || /type="module"/.test(firstScript)) errors.push('index.html: 最初のスクリプトが SecurityGuard（js/security/guard.js、通常のスクリプト）ではありません');
+if (html.indexOf('guard.js') > html.search(/<link\b/)) errors.push('index.html: SecurityGuard は他のリソースより前に置いてください');
+for (const [re, msg] of [[/<meta name="referrer" content="no-referrer">/, 'referrer no-referrer'], [/<meta http-equiv="x-dns-prefetch-control" content="off">/, 'DNS 先読み off'],
+  [/<html[^>]*\btranslate="no"/, '翻訳 off（translate="no"）'], [/<meta name="google" content="notranslate">/, '翻訳 off（notranslate）'], [/<html[^>]*\bspellcheck="false"/, 'スペルチェック off']]) {
+  if (!re.test(html)) errors.push(`index.html: ${msg} がありません`);
+}
+if (!/el\.spellcheck = false/.test(fs.readFileSync(path.join(ROOT, 'js/ui/dom.js'), 'utf8'))) errors.push('js/ui/dom.js: 入力欄のスペルチェック off がありません');
+const guardSrc = fs.readFileSync(GUARD, 'utf8');
+for (const api of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'RTCPeerConnection', 'sendBeacon', 'Worker', 'SharedWorker', 'importScripts', "'open'", "'click'", "'submit'", 'HTMLFormElement']) if (!guardSrc.includes(api)) errors.push(`guard.js: ${api} を扱っていません`);
+if (/https?:\/\//.test(guardSrc.replace(/\/\/.*$/gm, ''))) errors.push('guard.js: 外部 URL');
+if (!/^import '\.\/guard\.js';/m.test(fs.readFileSync(path.join(ROOT, 'js/security/pdf-worker.mjs'), 'utf8').replace(/^\/\/.*\n/gm, '').trimStart().split('\n')[0])) errors.push('pdf-worker.mjs: 最初の import が guard.js ではありません');
+if (!/workerSrc = new URL\('\.\.\/security\/pdf-worker\.mjs'/.test(fs.readFileSync(path.join(ROOT, 'js/ui/pdf.js'), 'utf8'))) errors.push('js/ui/pdf.js: pdf.js の Worker が SecurityGuard 経由（pdf-worker.mjs）ではありません');
 
 // Service Worker のキャッシュ対象
 const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
 const assets = [...sw.matchAll(/'\.\/([^']*)'/g)].map((m) => m[1]).filter(Boolean);
+if (!/^importScripts\('\.\/js\/security\/guard\.js'\);/m.test(sw) || sw.indexOf('importScripts') > sw.indexOf('const CACHE')) errors.push('sw.js: 先頭で SecurityGuard を importScripts していません');
 for (const a of assets) if (!fs.existsSync(path.join(ROOT, a))) errors.push(`sw.js: 存在しないファイル ${a}`);
 for (const f of appJs) if (!assets.includes(rel(f))) errors.push(`sw.js: キャッシュ対象に ${rel(f)} がありません（オフラインで動きません）`);
 

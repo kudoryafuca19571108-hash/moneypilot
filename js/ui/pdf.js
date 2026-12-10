@@ -7,7 +7,8 @@ let lib = null;
 async function loadPdfjs() {
   if (!lib) {
     lib = await import('../../vendor/pdfjs/pdf.min.mjs');
-    lib.GlobalWorkerOptions.workerSrc = base('pdf.worker.min.mjs');
+    // Worker も SecurityGuard を先に読み込む入口（js/security/pdf-worker.mjs）から起動する
+    lib.GlobalWorkerOptions.workerSrc = new URL('../security/pdf-worker.mjs', import.meta.url).href;
   }
   return lib;
 }

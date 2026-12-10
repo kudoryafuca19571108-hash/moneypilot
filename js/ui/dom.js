@@ -35,6 +35,8 @@ export function h(tag, attrs, ...children) {
     children.unshift(attrs);
     attrs = null;
   }
+  // 入力内容をブラウザのスペルチェック（拡張スペルチェックは外部サービスに送る場合がある）に渡さない。<html spellcheck="false"> と二重
+  if (tag === 'input' || tag === 'textarea') el.spellcheck = false;
   apply(el, attrs);
   append(el, children);
   return el;

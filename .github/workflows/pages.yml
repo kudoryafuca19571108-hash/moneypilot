@@ -1,6 +1,7 @@
 name: Deploy to GitHub Pages
 
 # main への push でアプリ本体（静的ファイル）だけを公開する。
+# 静的チェック・ユニット・E2E（セキュリティ検査を含む）のすべてに合格した場合だけ公開する。
 # tests / docs / tools / 開発用ファイルは公開対象に含めない。
 on:
   push:
@@ -31,6 +32,13 @@ jobs:
         run: node tools/check.mjs
       - name: ユニットテスト
         run: npm run test:unit
+      # E2E（セキュリティ検査を含む）に合格しない限り公開しない
+      - name: Playwright（Chromium）を用意
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: E2E テスト（実ブラウザ・外部通信 0 件・CSP と SecurityGuard の各層）
+        run: npm run test:e2e
       - name: 公開ファイルを集める（アプリ本体のみ）
         run: |
           mkdir _site

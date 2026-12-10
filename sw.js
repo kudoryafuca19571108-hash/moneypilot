@@ -2,10 +2,14 @@
 // 家計データは IndexedDB にあり、ここでは一切扱わない。外部オリジンへのリクエストは処理しない。
 // リリース時は CACHE のバージョンを js/version.js の APP_VERSION と揃えて更新する。
 
-const CACHE = 'moneypilot-v0.7.0';
+// Service Worker 内にも SecurityGuard を入れる（同一オリジン以外への通信を止める）
+importScripts('./js/security/guard.js');
+
+const CACHE = 'moneypilot-v0.8.0';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
+  './js/security/guard.js', './js/security/pdf-worker.mjs',
   './js/app.js', './js/version.js', './js/platform.js', './js/services.js',
   './js/core/backup.js', './js/core/budget.js', './js/core/csv.js', './js/core/dates.js', './js/core/db.js', './js/core/forecast.js',
   './js/core/divcal.js', './js/core/ids.js', './js/core/importer.js', './js/core/ledger.js', './js/core/money.js', './js/core/payslip.js', './js/core/recurring.js', './js/core/schema.js',

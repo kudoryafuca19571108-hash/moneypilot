@@ -2,7 +2,7 @@
 
 **お金の流れを、未来への航路に。** — *Navigate your financial future.*
 
-バージョン: v0.7.0
+バージョン: v0.8.0
 
 日々の収支・予算・資産・配当・ボーナス・将来シミュレーションを一元管理する、個人・家庭向けの財務管理 PWA です。
 データはすべて端末のブラウザ内（Android 版はアプリ内）に保存され、外部には送信されません（ローカルファースト）。広告・アクセス解析・トラッキングはありません。
@@ -137,7 +137,7 @@ GitHub Pages などで公開した URL をブラウザで開きます。オフ�
 
 ## 2. 実装状況
 
-### 実装済み（v0.7.0）
+### 実装済み（v0.8.0）
 
 | Phase | 機能 |
 |---|---|
@@ -147,6 +147,7 @@ GitHub Pages などで公開した URL をブラウザで開きます。オフ�
 | 共通 | 操作の取り消し（元に戻す、直近 30 操作）、暗号化バックアップ（AES-256-GCM）、ライト/ダークモード、スキーマバージョン管理とマイグレーション、バックアップ促進表示 |
 | Android | APK（画面同梱・インターネット権限なし・保存先選択・戻るボタン対応・ライト/ダーク連動）（v0.2.0） |
 | 給与明細 | PDF の読み取り（端末内・分類の学習・検算）、手入力（前月コピー）、控除の項目別・区分別の年間集計と推移、収入取引との連携（既存取引への紐付け）（v0.3.0）。項目名が画像の明細の書式テンプレート（自動作成・読み込み・書き出し）、ファイル名・前回の支給日からの推定（v0.4.0） |
+| v0.8.0 | セキュリティ: 業務用アプリ共通セキュリティ仕様 v1.0 の適用（CSP の定義の一元化と不要な許可の削除、SecurityGuard、翻訳・スペルチェック・DNS 先読みの無効化、保存データの一覧とキャッシュ削除、罠のプロキシによる通信検査、E2E 合格を公開の条件に）（5 章） |
 | v0.7.0 | 保有銘柄を取得額（数量 × 平均取得単価）で管理（現在値を使わない）、配当カレンダー取り込み時に口座の残高を取得額で記録 |
 | v0.6.0 | ボーナス画面から賞与明細 PDF を読み取り、ボーナスの実績に反映（収入取引は明細の 1 件に一本化） |
 | v0.5.0 | 集計期間（月の開始日 1〜28 日）、配当カレンダーの出力からの保有銘柄の取り込み（口座の対応・更新・削除候補）、保有銘柄の口座区分（NISA／課税口座） |
@@ -188,7 +189,7 @@ GitHub Pages などで公開した URL をブラウザで開きます。オフ�
 ビルド不要の静的ファイル（ES Modules）です。CDN は使いません（グラフも自前の SVG）。同梱している外部ライブラリは、給与明細 PDF の読み取りに使う pdf.js（Mozilla、Apache-2.0）だけです（5.6）。
 
 ```
-index.html              エントリ（CSP を meta で設定）
+index.html              エントリ（CSP を meta で設定。最初のスクリプトは SecurityGuard）
 manifest.webmanifest    PWA マニフェスト
 sw.js                   Service Worker（アプリ本体のキャッシュ）
 css/app.css             スタイル（ライト/ダーク）
@@ -196,6 +197,7 @@ icons/                  アイコン（SVG / PNG）
 js/
   app.js                起動・ルーター・レイアウト
   version.js            バージョン
+  security/             SecurityGuard（guard.js）と pdf.js Worker の入口（pdf-worker.mjs）（5.7）
   platform.js           実行環境の判定（Android 版かどうか）
   services.js           画面から呼ぶ操作（保存・連携・バックアップ）
   core/                 データ層・計算ロジック（DOM に依存しない。Node で単体テスト可能）
@@ -216,7 +218,7 @@ js/
 tests/unit/             ユニットテスト（node:test）
 tests/e2e/              実ブラウザテスト（Playwright Chromium）
 tests/fixtures/         架空データ生成
-tools/                  開発用（静的サーバー・静的チェック・アイコン生成・APK ビルド）
+tools/                  開発用（静的サーバー・静的チェック・CSP の定義 csp.mjs・アイコン生成・APK ビルド）
 vendor/pdfjs/           同梱ライブラリ pdf.js（給与明細 PDF の読み取り。SHA256SUMS で改ざん検査）
 android/                Android 版（AndroidManifest.xml・MainActivity.java・アイコン等のリソース）
 docs/                   設計資料・更新履歴
@@ -233,19 +235,21 @@ node tools/serve.mjs 8080    # http://localhost:8080/
 ### 4.3 テスト
 
 ```sh
-npm run check       # 静的チェック（CSP・外部通信・危険 API・SW キャッシュ対象・バージョン・未使用 import）
+npm run check       # 静的チェック（CSP と定義の一致・SecurityGuard・外部通信・危険 API・SW キャッシュ対象・バージョン・未使用 import）
 npm run test:unit   # ユニットテスト（Node 22）
 npm run test:e2e    # 実ブラウザテスト（要 Playwright + Chromium）
 ```
 
-E2E テストは架空データのみを使い、コンソールエラー・CSP 違反・外部への通信がないことも検査します。CI（`.github/workflows/ci.yml`）で push ごとに実行します。
+E2E テストは架空データのみを使い、コンソールエラー・CSP 違反・外部への通信がないことも検査します。セキュリティの E2E（罠のプロキシ、送信の試み、CSP だけ／SecurityGuard だけの各層、保存データ）は 5.11。CI（`.github/workflows/ci.yml`）で push ごとに実行し、Pages の公開（`pages.yml`）も静的チェック・ユニット・E2E のすべてに合格した場合だけ行います。
+
+CSP を変えるときは `tools/csp.mjs` を編集して `node tools/csp.mjs --write` を実行し、README 5.3 の例外表も同じ内容にします（`npm run check` が照合）。
 
 ### 4.4 リリース手順
 
 1. `package.json`・`js/version.js`（`APP_VERSION`, `APP_BUILD_DATE`）・`sw.js`（`CACHE`）・README のバージョンを揃える（`npm run check` で不一致を検出）。
 2. 新しい JS ファイルを追加したら `sw.js` の `ASSETS` に追加（check で検出）。
 3. `docs/CHANGELOG.md` に変更点を書く。
-4. テストが通ったら main に push → Pages に自動デプロイ。利用中の端末には「新しいバージョンがあります」と表示され、「更新する」で切り替わります（データは保持）。
+4. テストが通ったら main に push → Pages に自動デプロイ（公開前に静的チェック・ユニット・E2E を実行し、不合格なら公開しない）。利用中の端末には「新しいバージョンがあります」と表示され、「更新する」で切り替わります（データは保持）。
 5. Android 版は 4.6 の手順で本番鍵を使って APK を作り、端末に上書きインストールします（`versionCode` は `package.json` のバージョンから自動計算: 0.2.0 → 200）。
 
 ### 4.5 データ構造を変更するとき
@@ -277,7 +281,7 @@ MP_KEYSTORE=~/moneypilot-release.p12 MP_KEYSTORE_PASS=<パスワード> node too
 
 ## 5. セキュリティ方針
 
-家計・資産情報は機密性の高い個人情報として扱います。
+家計・資産情報は機密性の高い個人情報として扱います。v0.8.0 で「業務用アプリ共通セキュリティ仕様 v1.0」を適用しました（適合表は 5.12）。
 
 ### 5.1 基本方針
 
@@ -290,29 +294,38 @@ MP_KEYSTORE=~/moneypilot-release.p12 MP_KEYSTORE_PASS=<パスワード> node too
 
 | 通信先 | 用途 | 備考 |
 |---|---|---|
-| アプリ配信元（同一オリジン） | アプリ本体のファイル取得 | 初回とアップデート時のみ。家計データは送らない |
-| それ以外 | なし | CSP で禁止 |
-| Android 版 | なし | インターネット権限を宣言しない（`npm run check` で検査）。WebView の利用統計送信・セーフブラウジング（URL 照会）も無効 |
+| アプリ配信元（同一オリジン） | アプリ本体のファイル取得、給与明細 PDF の読み取り時の文字コード表（`vendor/pdfjs/cmaps`） | 家計データ・PDF は送らない。変更前後の比較は 5.8 |
+| それ以外 | なし | CSP と SecurityGuard（5.7）の二重で遮断 |
+| Android 版 | なし | インターネット権限を宣言しない（`npm run check` と CI で検査）。WebView の利用統計送信・セーフブラウジング（URL 照会）も無効 |
 
 ### 5.3 Content Security Policy
 
-`index.html` の meta で設定（GitHub Pages では HTTP ヘッダーを設定できないため）。
+定義は `tools/csp.mjs` の 1 か所だけです。`node tools/csp.mjs --write` で `index.html` の meta に書き込み、`npm run check`（CI・Pages 公開前にも実行）で定義との一致を照合します。meta で設定するのは、GitHub Pages では HTTP ヘッダーを設定できないためです（Android 版も同じ `index.html` を同梱するため同じ CSP）。
 
 ```
-default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self';
+default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none';
 connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'
 ```
 
-| 項目 | 許可範囲 | 必要性 | 残存リスク |
-|---|---|---|---|
-| script-src / style-src | 同一オリジンのみ（インライン不可） | アプリ本体 | 同一オリジンのファイルが改ざんされた場合は防げない（GitHub アカウントの保護が前提） |
-| img-src | 同一オリジン・data:・blob: | アイコン・将来のレシート画像表示 | なし（画像の外部読み込みは不可） |
-| connect-src | 同一オリジンのみ | Service Worker のファイル取得、pdf.js の文字コード表（`vendor/pdfjs/cmaps`）の読み込み | なし |
-| worker-src | 同一オリジンのみ | Service Worker、pdf.js の処理用ワーカー（給与明細 PDF の読み取り） | なし（外部のスクリプトは動かせない） |
-| frame-ancestors | 設定不可（meta では無効） | クリックジャッキング対策 | GitHub Pages ではヘッダー設定ができないため未対策。入力内容を外部に送る機能がないため影響は限定的 |
+v0.8.0 で、使っていなかった許可（`img-src` の `data:`・`blob:`、`font-src 'self'`）を外しました。
+
+**CSP 例外表**（`'none'` 以外を許可しているもの。`tools/csp.mjs` の `CSP_EXCEPTIONS` と同じ内容で、`npm run check` が一致を確認します）
+
+| 項目 | 許可範囲 | 対象機能 | 必要性 | 残存リスク |
+|---|---|---|---|---|
+| script-src | 'self' | アプリ本体（js/）、pdf.js（vendor/pdfjs） | アプリの実行に必須 | 同一オリジンのファイルのみ。インライン・eval は不可。同一オリジンのファイルが改ざんされた場合は防げない（GitHub アカウントの保護が前提） |
+| style-src | 'self' | 画面のスタイル（css/app.css） | 表示に必須 | 同一オリジンのファイルのみ。インラインスタイル不可 |
+| img-src | 'self' | アイコン（icons/） | ファビコン・ホーム画面アイコン | 同一オリジンのファイルのみ |
+| connect-src | 'self' | 給与明細 PDF の読み取り（pdf.js が同梱の文字コード表 vendor/pdfjs/cmaps を読む） | 日本語の PDF の文字を読むために必要 | 同一オリジンへの GET のみ（SecurityGuard でも同一オリジン以外を拒否）。公開サーバー（GitHub Pages）へのアクセスログに cmaps のファイル名が残る。PDF・家計データは送らない |
+| manifest-src | 'self' | PWA のマニフェスト | ホーム画面への追加 | 同一オリジンのファイルのみ |
+| worker-src | 'self' | Service Worker（オフライン起動）、pdf.js の Worker | オフライン起動・PDF 読み取り | 同一オリジンのファイルのみ。Worker 内にも SecurityGuard を入れている |
+
+- `connect-src` は共通仕様の原則では `'none'` ですが、上の理由で `'self'` を例外として残しています（利用者の判断、v0.8.0）。`'none'` にする場合は、文字コード表を JS に埋め込むなど pdf.js の読み込み方の変更が必要です。
+- `frame-ancestors`（クリックジャッキング対策）は meta では無効なため設定できません。入力内容を外部に送る機能がないため影響は限定的です。
 
 ### 5.4 実装上の対策
 
+- 二重の遮断: CSP（5.3）と SecurityGuard（5.7）。翻訳・スペルチェック・DNS 先読みは無効を指定（5.8）。
 - XSS: DOM は `createElement` と `textContent` で生成し、`innerHTML` 等を使わない（`npm run check` で検査）。利用者の入力はすべて文字列として表示。
 - インポートの検証: バックアップは形式・バージョン・各レコードの型・ID の重複・参照整合性を検査し、問題があれば何も変更しない。設定（meta）は既知のキーのみ受け入れる。CSV はサイズ上限（20MB）・行数上限あり。
 - CSV 出力: 表計算ソフトでの数式実行（CSV インジェクション）を防ぐため、`= + - @` で始まる文字列セルを無害化。
@@ -331,6 +344,8 @@ connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; for
 - データは端末に暗号化されずに保存されます（ブラウザの IndexedDB）。端末やブラウザのプロファイルにアクセスできる人はデータを読めます。
 - ブラウザのデータ削除・端末故障でデータは失われます。定期的なバックアップが必要です。
 - Android 版のデータもアプリ専用領域に暗号化されずに保存されます（他のアプリからは読めませんが、root 化した端末では読めます）。APK はストア外配布のため、入手経路と SHA-256 を利用者が確認する必要があります。署名鍵をなくすと上書き更新ができなくなります（バックアップ経由で入れ替え）。
+- SecurityGuard と CSP のどちらでも止められない経路が 1 つあります: スクリプトによる画面の遷移（`location` の書き換え）。アプリにはこの処理がなく、外部のスクリプトが入り込む経路（`script-src 'self'`・`innerHTML` 不使用・入力の文字列表示）を塞ぐことで対策しています（5.9）。
+- Worker と Service Worker には meta の CSP が効きません（CSP はスクリプトの HTTP ヘッダーから決まり、GitHub Pages では設定できないため）。両方に SecurityGuard を入れて同一オリジン以外への通信を止めています。
 - マネーフォワード ME の CSV 形式は一般に知られている出力形式（列名）に基づいて実装しており、実際にダウンロードしたファイルでの確認はまだです（列名で照合するため列順の違いには対応）。
 
 ### 5.6 同梱ライブラリ（pdf.js）の更新
@@ -341,11 +356,118 @@ connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; for
 4. `npm run check` → `npm test` を通す（E2E で、架空の給与明細 PDF の読み取り・CSP 違反なし・外部通信なしを確認する）。
 5. `sw.js` の `CACHE` を含むバージョンを上げて push する。
 
+### 5.7 SecurityGuard（JavaScript の層の遮断）
+
+`js/security/guard.js`。CSP と独立に、JavaScript の層でも端末の外への通信を止めます（どちらか一方が効かない環境・設定ミスへの備え）。
+
+| 読み込む場所 | 方法 |
+|---|---|
+| 画面 | `index.html` の最初のスクリプト（アプリ・pdf.js より先に実行）。`npm run check` で位置を検査 |
+| pdf.js の Worker | Worker の入口 `js/security/pdf-worker.mjs` が最初に import してから pdf.js の Worker を読み込む |
+| Service Worker | `sw.js` の先頭で `importScripts` |
+
+止めるもの: `fetch`・`XMLHttpRequest`（同一オリジン以外）、`WebSocket`・`EventSource`・`RTCPeerConnection`・`WebTransport`（常に）、`navigator.sendBeacon`（常に false）、`Worker`・`SharedWorker`・`importScripts`（同一オリジン以外）、`window.open`・外部リンクのクリック・外部へのフォーム送信（`submit()` を含む）。止めた試みはメモリ上の `__mpGuard.blocked` に記録するだけで、保存・送信はしません。アプリ自身はこれらの API を外部に向けて使わないため、通常の操作では何も止まりません（E2E で確認）。
+
+対象外（CSP だけが止める）: 画像・iframe・フォント・CSS からの読み込み。
+
+### 5.8 通信経路の変更前後（v0.7.0 → v0.8.0）
+
+| 経路 | 変更前（v0.7.0） | 変更後（v0.8.0） |
+|---|---|---|
+| アプリ本体の取得（初回・更新） | 同一オリジンへの GET | 同じ |
+| Service Worker のキャッシュ取得 | 同一オリジンのみ（コードで判定） | 同じ＋SecurityGuard で同一オリジン以外を拒否 |
+| pdf.js の Worker | 同一オリジンのスクリプトを直接起動 | SecurityGuard を先に読む入口から起動 |
+| pdf.js の文字コード表 | 同一オリジンへの GET（`connect-src 'self'`） | 同じ（CSP 例外として文書化） |
+| 画像 | CSP で `'self' data: blob:` を許可（実際の利用は `'self'` のみ） | `'self'` のみ |
+| フォント | CSP で `'self'` を許可（未使用） | `'none'` |
+| 外部への通信全般 | CSP で遮断 | CSP と SecurityGuard の二重で遮断 |
+| 別ウィンドウ・外部リンク | 機能なし（遮断の仕組みなし） | SecurityGuard で遮断 |
+| DNS の先読み | ブラウザの既定 | 無効を指定（`x-dns-prefetch-control: off`） |
+| ブラウザの翻訳 | ブラウザの既定（利用者が翻訳するとページ本文が翻訳サービスに送られる） | 無効を指定（`translate="no"`・`notranslate`） |
+| スペルチェック | ブラウザの既定（拡張スペルチェックを有効にしていると入力がサービスに送られる） | 無効を指定（`spellcheck="false"`、入力欄すべて） |
+| リファラー | 送らない（`no-referrer`） | 同じ |
+| Android 版 | なし（インターネット権限なし） | 同じ |
+
+### 5.9 流出経路の評価
+
+| 経路 | 対策 | 評価 |
+|---|---|---|
+| JS の通信 API（fetch・XHR・WebSocket・EventSource・sendBeacon・WebRTC・WebTransport） | CSP `connect-src 'self'` と SecurityGuard | 遮断（E2E で両方あり・CSP だけ・Guard だけの各層を確認） |
+| Worker・Service Worker | CSP `worker-src 'self'`、Worker・SW 内の SecurityGuard | 遮断（外部スクリプトの Worker は起動できない） |
+| 画像・iframe・フォント・CSS | CSP（`img-src 'self'`、`default-src 'none'`） | 遮断（CSP のみ。E2E で確認） |
+| フォーム送信 | CSP `form-action 'none'` と SecurityGuard | 遮断（E2E で各層を確認） |
+| 別ウィンドウ・外部リンク | SecurityGuard（CSP の対象外） | 遮断（E2E で確認） |
+| スクリプトによる画面の遷移 | 外部スクリプトが入る経路を塞ぐ（`script-src 'self'`、`innerHTML` 不使用） | 残存リスク（5.5） |
+| ブラウザの翻訳・スペルチェック・DNS 先読み | 無効を指定 | 指定に従うかはブラウザ次第（Chromium での表示は確認、実際の送信有無は未検証） |
+| リファラー | `no-referrer` | 外部へのリンク・読み込み自体がない |
+| ファイルの書き出し（バックアップ・CSV・書式） | 利用者の操作でのみ作成。暗号化バックアップあり | 書き出し後の扱いは利用者の管理 |
+| ブラウザの拡張機能・端末のマルウェア | アプリでは防げない | 端末・ブラウザの管理に依存 |
+| 配信元（GitHub Pages）のアクセスログ | 家計データ・PDF は送らない | ファイル取得の記録（IP・時刻・ファイル名）は配信元に残る |
+| Android 版 | インターネット権限なし、WebView は同梱ファイル以外を通信せずに遮断し、アプリ外へ遷移しない | 遮断 |
+
+### 5.10 保存データ
+
+設定 →「データ」→「この端末に保存しているもの」に一覧を表示します（v0.8.0）。MoneyPilot 自身の保存場所だけを表示・削除し、他のサイト・アプリの保存領域には触れません。
+
+| 保存場所 | 内容 | 削除方法 |
+|---|---|---|
+| IndexedDB `moneypilot` | 家計データ・設定・給与明細・書式テンプレートなど全データ | 設定 →「すべてのデータを削除」 |
+| Cache Storage `moneypilot-v<版>` | アプリ本体のファイル（オフライン起動用。家計データは含まない） | 設定 →「アプリのキャッシュを削除」（v0.8.0）。古い版は更新時に自動削除 |
+| localStorage・sessionStorage・Cookie | 使わない | ― |
+| 一時データ | 読み込んだ PDF・CSV・JSON はメモリ上だけで処理（PDF は読み取り後に pdf.js の文書を破棄）。書き出しファイルの一時 URL は 10 秒後に破棄 | 画面を閉じると消える |
+| 書き出したファイル | バックアップ・CSV・書式テンプレート | 端末の保存先（アプリの外。利用者が管理） |
+| Android 版 | アプリ専用領域の WebView データ（上の IndexedDB と同じ内容。Cache Storage は使わない） | 設定 →「すべてのデータを削除」、または OS のアプリ情報から「ストレージを消去」 |
+
+### 5.11 検証結果（v0.8.0）
+
+| 検査 | 内容 | 結果 |
+|---|---|---|
+| 静的チェック（`npm run check`） | CSP と定義の一致、SecurityGuard の位置と対象 API、Worker・SW への組み込み、referrer・DNS 先読み・翻訳・スペルチェックの指定、外部 URL・危険 API なし、pdf.js の SHA-256 照合、SW キャッシュ対象、バージョン | OK |
+| ユニットテスト | 計算・データ層 | 36/36 合格 |
+| E2E（Chromium、TZ=UTC と Asia/Tokyo） | 既存機能の回帰 20 件＋セキュリティ 6 件（罠のプロキシの動作確認、主な操作で外部通信 0 件、送信の試み 12 種の遮断、CSP だけ・SecurityGuard だけの各層、保存データの表示とキャッシュ削除） | 26/26 合格（両方のタイムゾーン） |
+| オフライン | Service Worker で起動・登録できる（既存の E2E） | 合格 |
+| CI | GitHub Actions（`ci.yml`）。Pages の公開（`pages.yml`）も E2E に合格した場合だけ行う | 未実行（ブランチを push していないため） |
+| 実機 | 会社 PC の Edge、iPad（Safari）、Xperia | 未確認 |
+
+罠のプロキシ: E2E では Chromium の通信をすべてテスト用のプロキシに通し、アプリ自身（localhost）以外への通信を記録・拒否します。ページ側の記録とは独立に、外部に 1 件も届いていないことを確認します。
+
+共通仕様（業務用アプリ共通セキュリティ仕様 v1.0）の原本は別の非公開リポジトリにあるため、このリポジトリには写し・リンクを置いていません。各項目への適合状況は 5.12 の表のとおりです。
+
+### 5.12 業務用アプリ共通セキュリティ仕様 v1.0 への適合
+
+| 項目 | 変更前（v0.7.0） | 変更後（v0.8.0） |
+|---|---|---|
+| 外部通信なし（外部 API・CDN・Web フォント・解析・AI） | 適合 | 適合 |
+| CSP: デフォルト拒否 | 適合 | 適合 |
+| CSP: `connect-src 'none'` | 不適合（`'self'`） | 例外として文書化（5.3。利用者の判断） |
+| CSP: 定義は 1 か所、書き込みと照合 | 不適合（index.html に直書き） | 適合（`tools/csp.mjs`） |
+| CSP: 不要な許可なし | 不適合（未使用の `data:`・`blob:`・フォント） | 適合 |
+| SecurityGuard（最初のスクリプト） | 不適合（なし） | 適合 |
+| SecurityGuard（Worker 内） | 不適合（なし） | 適合（pdf.js の Worker・Service Worker） |
+| referrer | 適合 | 適合 |
+| DNS 先読み off | 不適合 | 適合 |
+| 翻訳 off | 不適合 | 適合 |
+| スペルチェック off | 不適合 | 適合 |
+| ライブラリ: 同梱・バージョン・SHA-256 一覧と照合 | 適合（`vendor/pdfjs/VERSION.json`・`SHA256SUMS`） | 適合 |
+| 保存データの一覧と削除（自アプリの分だけ） | 一部適合（全データ削除のみ） | 適合（一覧・キャッシュ削除を追加） |
+| 一時データの削除 | 適合（メモリ処理・一時 URL の破棄） | 適合（画面に明記） |
+| 外部リンク・共有・クリップボード・クラウド同期 | 該当なし（機能なし） | 該当なし（外部リンク・別ウィンドウは SecurityGuard でも遮断） |
+| Android: INTERNET 権限なし・バックアップ除外・WebView 統計オプトアウト | 適合 | 適合 |
+| 自動テスト: 静的検査 | 一部適合 | 適合 |
+| 自動テスト: 通信監視（罠プロキシ・送信の試み・CSP だけ／Guard だけ・オフライン） | 一部適合（ページ内の外部リクエスト監視・オフライン） | 適合 |
+| 自動テスト: 既存機能の回帰 | 適合 | 適合 |
+| CI: 検査一式 | 適合 | 適合 |
+| 検査不合格なら公開しない | 不適合（Pages 公開前は静的チェックとユニットのみ） | 適合（E2E を必須に） |
+| README のセキュリティ章 | 一部適合 | 適合（5 章） |
+| 共通仕様の原本へのリンクまたは写し | 不適合 | 不適合（5.11） |
+| 作業規則（CLAUDE.md） | 適合 | 適合（更新） |
+| リポジトリに実データなし | 適合 | 適合 |
+
 ---
 
 ## 6. GitHub Pages での公開
 
 1. リポジトリの Settings → Pages → Build and deployment の Source を「GitHub Actions」にする。
-2. main へ push すると `.github/workflows/pages.yml` がアプリ本体（`index.html`・`manifest.webmanifest`・`sw.js`・`css/`・`js/`・`icons/`・`vendor/`）だけを公開します。
+2. main へ push すると `.github/workflows/pages.yml` が静的チェック・ユニット・E2E を実行し、すべて合格した場合だけアプリ本体（`index.html`・`manifest.webmanifest`・`sw.js`・`css/`・`js/`・`icons/`・`vendor/`）だけを公開します。
 
 > private リポジトリで GitHub Pages を使うには有料プラン（GitHub Pro 等）が必要です。無料プランで公開する場合はリポジトリを public にする必要があります（リポジトリにはコードのみで家計データは含まれませんが、公開範囲は利用者が判断してください）。公開 URL は推測されにくいものではないため、`robots` で検索除外を指定しています。

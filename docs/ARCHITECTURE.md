@@ -14,9 +14,11 @@
 sw.js: アプリ本体の静的ファイルのみキャッシュ（家計データは扱わない）
 ```
 
+- セキュリティ（v0.8.0、README 5 章）: CSP の定義は `tools/csp.mjs` だけ（`index.html` の meta に書き込み、`tools/check.mjs` が照合）。`js/security/guard.js`（SecurityGuard）を画面の最初のスクリプト・pdf.js の Worker の入口 `js/security/pdf-worker.mjs`・`sw.js` の先頭で読み込み、同一オリジン以外への通信・別ウィンドウ・外部へのフォーム送信を止める。
+
 - Android 版（`android/`）: 同じ画面一式を APK の `assets/www` に同梱し、`MainActivity`（WebView）が `https://appassets.androidplatform.net/` として返す。インターネット権限なし。Web 側の差分は `js/platform.js` の判定による 3 点だけ（Service Worker を使わない・ファイル保存を OS の保存画面へ渡す・戻るボタンでシートを閉じる）。データ形式・保存処理は共通。
 
-- ビルド不要の ES Modules。外部ライブラリなし。
+- ビルド不要の ES Modules。同梱ライブラリは pdf.js のみ（`vendor/pdfjs`、給与明細 PDF の読み取り時だけ読み込む）。
 - 起動時に全データをメモリへ読み込み、画面はメモリから計算して描画する（家計規模 = 数万件程度を想定）。
 - 変更は `store.commit(ops)`: 検証 → IndexedDB に 1 トランザクションで保存 → 成功後にメモリ反映 → 画面再描画。逆操作を記録し「元に戻す」に使う。
 - ルーティングは `location.hash`（`#/tx?month=2026-12` 形式）。GitHub Pages のサブパスでもそのまま動く。

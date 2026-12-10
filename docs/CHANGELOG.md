@@ -1,5 +1,27 @@
 # 更新履歴
 
+## v0.8.0（2026-12-10）
+
+「業務用アプリ共通セキュリティ仕様 v1.0」を適用した（README 5 章、適合表は 5.12）。データ形式（スキーマ 2、IndexedDB `moneypilot`、バックアップ形式）・既存の機能と操作は変更なし。
+
+- CSP: 定義を `tools/csp.mjs` に一本化（`--write` で index.html に書き込み、`tools/check.mjs` が一致と README 5.3 の例外表を照合）。使っていなかった許可（`img-src` の `data:`・`blob:`、`font-src 'self'`）を削除。`connect-src 'self'` は pdf.js の文字コード表の読み込みのため例外として残し、文書化
+- SecurityGuard（`js/security/guard.js`）: 画面の最初のスクリプト、pdf.js の Worker（入口 `js/security/pdf-worker.mjs`）、Service Worker（`importScripts`）に入れ、同一オリジン以外への fetch・XHR・Worker・importScripts、WebSocket・EventSource・WebRTC・WebTransport・sendBeacon、別ウィンドウ・外部リンク・外部へのフォーム送信を止める
+- 翻訳（`translate="no"`・`notranslate`）・スペルチェック（`spellcheck="false"`、全入力欄）・DNS 先読み（`x-dns-prefetch-control: off`）を無効に指定。入力欄のスペルチェックの下線が出なくなる
+- 設定 →「データ」: 「この端末に保存しているもの」（IndexedDB・Cache Storage・使っていない保存場所・一時データの扱い）と「アプリのキャッシュを削除」（MoneyPilot のキャッシュだけ。Android 版では表示しない）を追加。「アプリ情報・セキュリティ」に SecurityGuard の説明を追加
+- 公開: GitHub Pages への公開（`pages.yml`）は E2E（セキュリティ検査を含む）に合格した場合だけ行う
+- テスト: セキュリティ E2E 6 件を追加（罠のプロキシの動作確認、主な操作で外部通信 0 件、送信の試み 12 種の遮断、CSP だけ・SecurityGuard だけの各層、保存データの表示とキャッシュ削除）。静的チェックに CSP・SecurityGuard・無効指定の検査を追加
+- 不具合修正: 設定の「データ」の件数表示に「undefined 0」と出ていた（給与明細の項目名の欠け。v0.3.0 から。復元の確認画面の内訳も同じ）
+- 不具合修正: `hidden` を指定したボタンが表示されたままになることがあった（`.btn` の表示指定が優先されていた。今回追加したキャッシュ削除ボタンで発覚）
+
+### 検証結果
+
+- `node tools/check.mjs`: OK
+- `npm run test:unit`: 36/36 pass
+- `npm run test:e2e`: 26/26 pass（TZ=UTC・Asia/Tokyo。既存 20 件＋セキュリティ 6 件）
+- Android 版 APK 0.8.0: ビルド・署名検証 OK、権限 0 件、`js/security/` を同梱
+- CI: 未実行（このブランチは push していない）
+- 未確認: 会社 PC の Edge、iPad（Safari）、Xperia 実機
+
 ## v0.7.0（2026-12-10）
 
 保有銘柄を取得額ベースで管理し、配当カレンダーの出力を取り込む運用に合わせた。データ形式（スキーマ 2）は変更なし（保存済みの現在値 `price` / `priceDate` は消さずに残し、使わない）。

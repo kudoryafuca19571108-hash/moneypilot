@@ -12,7 +12,7 @@ import { download } from '../ui/dom.js';
 import { normalizeStartDay, setPeriodStartDay, periodRangeJa } from '../core/dates.js';
 
 const LABEL = Object.fromEntries(DASHBOARD_WIDGETS);
-const STORE_LABEL = { accounts: '口座', categories: 'カテゴリ', transactions: '取引', recurring: '定期取引', templates: 'テンプレート', budgets: '予算', valuations: '評価額', holdings: '保有銘柄', dividends: '配当金', bonuses: 'ボーナス', rules: '分類ルール', attachments: '添付' };
+const STORE_LABEL = { accounts: '口座', categories: 'カテゴリ', transactions: '取引', recurring: '定期取引', templates: 'テンプレート', budgets: '予算', valuations: '評価額', holdings: '保有銘柄', dividends: '配当金', bonuses: 'ボーナス', rules: '分類ルール', attachments: '添付', payslips: '給与明細' };
 
 function render(params) {
   const s = app.store.settings;
@@ -84,8 +84,19 @@ function render(params) {
     } catch { storageInfo.textContent = 'ストレージ情報を取得できませんでした'; }
   })();
   const counts = STORES.filter((k) => k !== 'attachments').map((k) => `${STORE_LABEL[k]} ${app.store.data[k].size}`).join(' / ');
+  // この端末に保存しているもの（MoneyPilot 自身の保存場所だけを表示・削除する）
+  const total = STORES.reduce((n, k) => n + app.store.data[k].size, 0);
+  const cacheItem = h('li', { id: 'stored-cache' }, isAndroidApp ? 'アプリ本体: APK に同梱（キャッシュは使いません）' : 'アプリ本体のキャッシュ（オフライン起動用）: 確認中…');
+  const cacheBtn = h('button', { type: 'button', class: 'btn', id: 'btn-clear-cache', hidden: true, onclick: () => clearAppCache(cacheItem, cacheBtn) }, icon('trash', { size: 18 }), 'アプリのキャッシュを削除');
+  if (!isAndroidApp) refreshCacheInfo(cacheItem, cacheBtn);
+  const stored = h('ul', { class: 'bullet small', id: 'stored-data-list' },
+    h('li', null, `家計データ・設定: このブラウザの IndexedDB「moneypilot」（${total.toLocaleString('ja-JP')} 件）`),
+    cacheItem,
+    h('li', null, '使っていない保存場所: localStorage・sessionStorage・Cookie'),
+    h('li', null, '一時データ: 読み込んだ PDF・CSV・JSON は画面の中（メモリ）だけで処理し、保存しません。書き出すファイルの一時 URL は 10 秒後に破棄します。'));
   root.append(card('データ', h('div', null, storageInfo, h('p', { class: 'small muted' }, counts),
-    h('div', { class: 'form-actions' },
+    h('h3', { class: 'sub-title' }, 'この端末に保存しているもの'), stored,
+    h('div', { class: 'form-actions' }, cacheBtn,
       h('button', { type: 'button', class: 'btn', onclick: async () => { const ok = await navigator.storage?.persist?.(); toast(ok ? '永続ストレージが許可されました' : 'ブラウザに許可されませんでした'); app.navigate('#/settings'); } }, '永続ストレージを要求'),
       h('button', { type: 'button', class: 'btn btn-danger', onclick: wipe }, icon('trash', { size: 18 }), 'すべてのデータを削除')))));
 
@@ -94,6 +105,7 @@ function render(params) {
     h('ul', { class: 'bullet' },
       h('li', null, '入力したデータは外部に送信されません。アクセス解析・広告・トラッキングは使用していません。'),
       h('li', null, '外部 CDN・Web フォント・外部 API を使用せず、すべてのファイルをこのサイトから読み込みます（Content Security Policy で外部通信を禁止）。'),
+      h('li', null, 'CSP に加えて、JavaScript の層（SecurityGuard）でも外部への通信・別ウィンドウ・外部へのフォーム送信を止めています。'),
       h('li', null, 'データは端末のブラウザ内に保存されます。端末を共有する場合は OS のロック・ブラウザのプロファイル分けで保護してください。'),
       h('li', null, '簡易的な PIN ロック機能は、データそのものを保護しないため搭載していません。')))));
 
@@ -137,6 +149,26 @@ async function restore() {
     console.error(e);
     openSheet('復元できませんでした', h('p', { class: 'pre small' }, e.message), { actions: [{ label: '閉じる', primary: true }] });
   }
+}
+
+/** MoneyPilot のキャッシュ（Cache Storage の moneypilot-*）の状態。他のサイト・アプリの保存領域には触れない */
+async function refreshCacheInfo(item, btn) {
+  try {
+    if (!('caches' in window)) { item.textContent = 'アプリ本体のキャッシュ: なし'; return; }
+    const keys = (await caches.keys()).filter((k) => k.startsWith('moneypilot-'));
+    let n = 0;
+    for (const k of keys) n += (await (await caches.open(k)).keys()).length;
+    item.textContent = keys.length ? `アプリ本体のキャッシュ（オフライン起動用）: Cache Storage「${keys.join('、')}」${n} ファイル（家計データは含みません）` : 'アプリ本体のキャッシュ: なし';
+    btn.hidden = !keys.length;
+  } catch { item.textContent = 'アプリ本体のキャッシュ: 確認できませんでした'; }
+}
+
+async function clearAppCache(item, btn) {
+  const ok = await confirmDialog('オフライン起動用に保存しているアプリ本体のファイルを削除します。家計データは消えません。', { title: 'アプリのキャッシュを削除', confirmText: '削除', detail: '次にインターネットにつながった状態で開いたときに、もう一度保存されます。オフラインのまま再読み込みすると起動できなくなるため、オンラインのときに行ってください。' });
+  if (!ok) return;
+  for (const k of await caches.keys()) if (k.startsWith('moneypilot-')) await caches.delete(k);
+  toast('アプリのキャッシュを削除しました');
+  await refreshCacheInfo(item, btn);
 }
 
 async function wipe() {
