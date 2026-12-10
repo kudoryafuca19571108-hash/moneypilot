@@ -9,6 +9,7 @@
 - 翻訳（`translate="no"`・`notranslate`）・スペルチェック（`spellcheck="false"`、全入力欄）・DNS 先読み（`x-dns-prefetch-control: off`）を無効に指定。入力欄のスペルチェックの下線が出なくなる
 - 設定 →「データ」: 「この端末に保存しているもの」（IndexedDB・Cache Storage・使っていない保存場所・一時データの扱い）と「アプリのキャッシュを削除」（MoneyPilot のキャッシュだけ。Android 版では表示しない）を追加。「アプリ情報・セキュリティ」に SecurityGuard の説明を追加
 - 公開: GitHub Pages への公開（`pages.yml`）は E2E（セキュリティ検査を含む）に合格した場合だけ行う
+- 文書: `docs/SECURITY_BASELINE.md`（仕様 v1.0 の要件・SecurityGuard の標準形・変更時のチェックリストを MoneyPilot 向けに整理。原本の写しではない）、README 5 章の書き直し、CLAUDE.md の作業規則
 - テスト: セキュリティ E2E 6 件を追加（罠のプロキシの動作確認、主な操作で外部通信 0 件、送信の試み 12 種の遮断、CSP だけ・SecurityGuard だけの各層、保存データの表示とキャッシュ削除）。静的チェックに CSP・SecurityGuard・無効指定の検査を追加
 - 不具合修正: 設定の「データ」の件数表示に「undefined 0」と出ていた（給与明細の項目名の欠け。v0.3.0 から。復元の確認画面の内訳も同じ）
 - 不具合修正: `hidden` を指定したボタンが表示されたままになることがあった（`.btn` の表示指定が優先されていた。今回追加したキャッシュ削除ボタンで発覚）

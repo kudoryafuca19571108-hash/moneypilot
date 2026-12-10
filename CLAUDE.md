@@ -1,6 +1,6 @@
 # MoneyPilot: 作業規則
 
-## セキュリティ（必須。README 5 章。業務用アプリ共通セキュリティ仕様 v1.0 を適用済み）
+## セキュリティ（必須。README 5 章、docs/SECURITY_BASELINE.md。業務用アプリ共通セキュリティ仕様 v1.0 を適用済み）
 - 家計・資産データは機密情報。データ・入力・ファイル名を端末の外へ出す処理を追加しない。外部 API・CDN・Web フォント・解析・テレメトリ・外部 AI への自動送信は使わない。
 - CSP は `tools/csp.mjs` だけで変更し（`node tools/csp.mjs --write` で index.html に書き込む）、'none' 以外の許可は `CSP_EXCEPTIONS` と README 5.3 の例外表に対象機能・許可範囲・必要性・残存リスクを同じ内容で書く（`node tools/check.mjs` が照合）。
 - SecurityGuard（`js/security/guard.js`）は index.html の最初のスクリプトのまま。Worker を追加するときは入口で guard.js を最初に読み込む（pdf.js は `js/security/pdf-worker.mjs`、Service Worker は `sw.js` 先頭の importScripts）。
