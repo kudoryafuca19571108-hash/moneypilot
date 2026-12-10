@@ -138,7 +138,7 @@ test('収入・支出・振替の登録と集計（振替は収支に含めな�
   await ctx.close();
 });
 
-test('購入品名: 店舗名の下に入力・一覧に表示・検索・編集・候補（その店舗の購入品を先に）', async () => {
+test('購入品名: 店舗名の下に入力・一覧に表示・検索・編集・候補（その店舗の購入品を先に）・カテゴリ推定', async () => {
   const { ctx, page, check } = await open();
   await go(page, '#/entry');
   // 支出・収入では店舗名の直後に購入品名、振替では出さない
@@ -174,6 +174,21 @@ test('購入品名: 店舗名の下に入力・一覧に表示・検索・編集
   await page.reload();
   await page.waitForSelector('.tx-list');
   assert.match(await page.locator('.tx-list').innerText(), /テスト商店 ・ 牛乳/);
+  // カテゴリの推定: 店舗名では日用品、購入品名「牛乳」を入れると過去の例から食費
+  await addTx(page, { amount: 300, payee: 'ドラッグストアA', category: '日用品' });
+  await go(page, '#/entry');
+  await page.locator('input[list="payee-list"]').fill('ドラッグストアA');
+  await page.locator('input[list="payee-list"]').blur();
+  await waitText(page.locator('.cat-chip.active'), /日用品/);
+  await page.fill('#entry-item', '牛乳');
+  await page.locator('#entry-item').blur();
+  await waitText(page.locator('.cat-chip.active'), /食費/);
+  assert.match(await page.locator('#view').innerText(), /自動推定: 食費（購入品「牛乳」の過去の取引（1件））/);
+  // 自分で選んだカテゴリは購入品名を変えても変わらない
+  await page.locator('.cat-chip', { hasText: '交際費' }).first().click();
+  await page.fill('#entry-item', '牛乳・パン');
+  await page.locator('#entry-item').blur();
+  assert.match(await page.locator('.cat-chip.active').innerText(), /交際費/);
   // 候補: 同じ店舗を入れると、その店舗での購入品が候補の先頭に出る
   await go(page, '#/entry');
   await page.locator('input[list="payee-list"]').fill('テスト商店');

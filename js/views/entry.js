@@ -155,9 +155,12 @@ function render(params) {
     const listId = 'payee-list';
     const payee = h('input', { class: 'input', value: st.payee, list: listId, autocomplete: 'off', placeholder: st.type === 'income' ? '例: 給与 ○○株式会社' : '例: スーパー○○', maxlength: 200 });
     const dl = h('datalist', { id: listId }, payeeCandidates(txs(), '', 30).map((p) => h('option', { value: p })));
+    const suggest = () => {
+      if (st.type !== 'transfer') root._applySuggestion?.(suggestCategory(st.payee, { rules: app.store.list('rules'), txs: txs(), type: st.type, item: st.item }));
+    };
     const onPayee = () => {
       st.payee = payee.value;
-      if (st.type !== 'transfer') root._applySuggestion?.(suggestCategory(st.payee, { rules: app.store.list('rules'), txs: txs(), type: st.type }));
+      suggest();
       fillItems();
     };
     payee.addEventListener('change', onPayee);
@@ -168,6 +171,9 @@ function render(params) {
     const itemDl = h('datalist', { id: 'item-list' });
     const item = h('input', { class: 'input', id: 'entry-item', value: st.item ?? '', list: 'item-list', autocomplete: 'off', maxlength: 200,
       placeholder: st.type === 'income' ? '例: 売却した品物（任意）' : '例: 牛乳・パン（任意）', oninput: () => { st.item = item.value; } });
+    const onItem = () => { st.item = item.value; suggest(); };
+    item.addEventListener('change', onItem);
+    item.addEventListener('blur', onItem);
     function fillItems() {
       const all = txs();
       const here = payee.value.trim() ? itemCandidates(all, '', 20, { payee: payee.value }) : [];

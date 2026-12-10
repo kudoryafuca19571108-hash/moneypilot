@@ -1,7 +1,7 @@
 // 購入品名（取引の item。v0.11.0）
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { itemCandidates, payeeCandidates } from '../../js/core/suggest.js';
+import { itemCandidates, payeeCandidates, suggestCategory, itemTokens } from '../../js/core/suggest.js';
 import { validateRecord } from '../../js/core/schema.js';
 import { txFromTemplate } from '../../js/core/recurring.js';
 import { genericRows, guessMapping, planImport } from '../../js/core/importer.js';
@@ -49,4 +49,36 @@ test('購入品名: 汎用 CSV の「購入品名」列を取り込む（MoneyPi
   const plan = planImport(norm, { accounts: [{ id: 'acc1', name: '財布', type: 'cash' }], categories: [], txs: [], rules: [], defaultAccountId: 'acc1' });
   assert.equal(plan.added[0].item, '牛乳・パン');
   assert.equal(guessMapping(['日付', '金額', '内容']).item, -1);
+});
+
+test('購入品名からのカテゴリ推定: 購入品の例があれば店舗名より優先、なければ従来どおり店舗名', () => {
+  const txs = [
+    { type: 'expense', payee: 'ドラッグストアA', item: '洗剤', categoryId: 'daily', accountId: 'a1', date: '2026-01-01' },
+    { type: 'expense', payee: 'ドラッグストアA', item: 'ティッシュ', categoryId: 'daily', accountId: 'a1', date: '2026-01-02' },
+    { type: 'expense', payee: 'スーパーB', item: '牛乳', categoryId: 'food', accountId: 'a1', date: '2026-01-03' },
+    { type: 'expense', payee: 'ドラッグストアA', item: '目薬', categoryId: 'medical', accountId: 'a1', date: '2026-01-04' },
+    { type: 'expense', payee: 'コンビニC', item: '目薬', categoryId: 'daily', accountId: 'a1', date: '2026-01-05' },
+    { type: 'income', payee: 'フリマ', item: '牛乳', categoryId: 'inother', accountId: 'a1', date: '2026-01-06' },
+  ];
+  const rules = [{ pattern: 'ドラッグストア', categoryId: 'daily', active: true }];
+  // 店舗名だけなら従来どおり（ルール → 過去の取引）
+  assert.equal(suggestCategory('ドラッグストアA', { txs, rules }).categoryId, 'daily');
+  assert.equal(suggestCategory('ドラッグストアA', { txs }).categoryId, 'daily');
+  // 購入品名の例があれば優先（別の店舗の例でもよい）
+  const s = suggestCategory('ドラッグストアA', { txs, rules, item: '牛乳' });
+  assert.equal(s.categoryId, 'food');
+  assert.match(s.reason, /購入品「牛乳」/);
+  // 同じ店舗・同じ購入品の取引があればそちらを優先（目薬: ドラッグストアA では医療、コンビニC では日用品）
+  assert.equal(suggestCategory('ドラッグストアA', { txs, item: '目薬' }).categoryId, 'medical');
+  assert.match(suggestCategory('ドラッグストアA', { txs, item: '目薬' }).reason, /同じ店舗/);
+  assert.equal(suggestCategory('コンビニC', { txs, item: '目薬' }).categoryId, 'daily');
+  // 「牛乳・食パン」は品目ごとに照合して「牛乳」に一致。表記ゆれ（全角・半角）も同じ扱い
+  assert.equal(suggestCategory('スーパーD', { txs, item: '牛乳・食パン' }).categoryId, 'food');
+  assert.equal(suggestCategory('', { txs, item: 'ﾃｨｯｼｭ' }).categoryId, 'daily');
+  // 種別が違う取引（収入の「牛乳」）は使わない
+  assert.equal(suggestCategory('', { txs, type: 'income', item: '牛乳' }).categoryId, 'inother');
+  // 購入品名の例がなければ店舗名で推定
+  assert.equal(suggestCategory('ドラッグストアA', { txs, rules, item: 'はじめての品' }).categoryId, 'daily');
+  assert.equal(suggestCategory('', { txs, item: 'はじめての品' }), null);
+  assert.deepEqual(itemTokens('牛乳・食パン、卵 / バター'), ['牛乳', '食パン', '卵', 'バタ']); // 「ー」は表記ゆれとして除く（店舗名と同じ）
 });

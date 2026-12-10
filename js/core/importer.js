@@ -242,7 +242,7 @@ export function planImport(normRows, { accounts, categories, txs, rules, default
       categoryId = getCategory(type, row.major, row.minor);
     }
     if (!categoryId) {
-      const s = suggestCategory(row.payee, { rules, txs, type });
+      const s = suggestCategory(row.payee, { rules, txs, type, item: row.item });
       categoryId = s?.categoryId ?? null;
     }
     pushTx({ ...base(row), type, amount, categoryId, accountId, toAccountId: null, source: { kind: 'csv', ref: row.extId } }, row);
