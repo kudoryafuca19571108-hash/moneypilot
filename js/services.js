@@ -290,11 +290,11 @@ export async function exportBackup({ password } = {}) {
 
 export function exportTransactionsCsv(list = txs()) {
   const idx = catIndex();
-  const rows = [['日付', '種別', '金額', '大分類', '小分類', '口座（支払元・入金先）', '振替先口座', '支払方法', '店舗・取引先', 'メモ', '集計対象', 'ID']];
+  const rows = [['日付', '種別', '金額', '大分類', '小分類', '口座（支払元・入金先）', '振替先口座', '支払方法', '店舗・取引先', 'メモ', '集計対象', 'ID', '購入品名']];
   for (const t of [...list].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
     const c = idx.byId.get(t.categoryId);
     const major = idx.majorOf(t.categoryId);
-    rows.push([t.date, TX_TYPE_LABEL[t.type], t.amount, major?.name ?? '', c && c.parentId ? c.name : '', accountName(t.accountId), t.toAccountId ? accountName(t.toAccountId) : '', t.paymentMethod ?? '', t.payee ?? '', t.memo ?? '', t.excluded ? '対象外' : '対象', t.id]);
+    rows.push([t.date, TX_TYPE_LABEL[t.type], t.amount, major?.name ?? '', c && c.parentId ? c.name : '', accountName(t.accountId), t.toAccountId ? accountName(t.toAccountId) : '', t.paymentMethod ?? '', t.payee ?? '', t.memo ?? '', t.excluded ? '対象外' : '対象', t.id, t.item ?? '']);
   }
   download(backupFileName('moneypilot-transactions', 'csv'), `﻿${toCSV(rows)}`, 'text/csv');
 }

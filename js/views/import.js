@@ -66,6 +66,7 @@ function render() {
     return h('div', null,
       toggle('1行目は見出し', st.hasHeader, (v) => { st.hasHeader = v; draw(); }),
       h('div', { class: 'grid-3' }, sel('date', '日付'), sel('payee', '店舗名・内容'), sel('memo', 'メモ')),
+      sel('item', '購入品名（任意）'),
       h('div', { class: 'grid-3' }, sel('amount', '金額（1列）', '出金・入金が別列なら「なし」'), sel('outflow', '出金額'), sel('inflow', '入金額')),
       sel('category', 'カテゴリ名（任意）', '大分類名と一致すれば対応付け'),
       field('金額の符号', segmented([{ value: 'expensePositive', label: 'プラス＝支出（カード明細）' }, { value: 'signed', label: 'マイナス＝支出' }], st.sign, (v) => { st.sign = v; refreshPlan(); }, { name: '符号' })),

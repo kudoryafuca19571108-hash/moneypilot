@@ -46,6 +46,7 @@ export function txFromTemplate(tpl, date, extra = {}) {
     toAccountId: tpl.type === 'transfer' ? tpl.toAccountId : null,
     paymentMethod: tpl.paymentMethod ?? '',
     payee: tpl.payee ?? '',
+    item: tpl.type === 'transfer' ? '' : tpl.item ?? '',
     memo: tpl.memo ?? '',
     excluded: !!tpl.excluded,
     tags: [],

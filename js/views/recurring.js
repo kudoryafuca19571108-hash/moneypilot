@@ -70,7 +70,7 @@ function editForm(rec, isNew) {
   const d = rec ? structuredClone(rec) : {
     id: newId('rec'), name: '', active: true, autoPost: true, frequency: 'monthly', interval: 1, dayOfMonth: parts(today).d, month: parts(today).m,
     startDate: today, endDate: null, isSubscription: false, nextDate: today,
-    template: { type: 'expense', amount: 0, categoryId: null, accountId: app.store.settings.lastAccount?.expense ?? app.store.list('accounts')[0]?.id, toAccountId: null, payee: '', memo: '', paymentMethod: '', excluded: false },
+    template: { type: 'expense', amount: 0, categoryId: null, accountId: app.store.settings.lastAccount?.expense ?? app.store.list('accounts')[0]?.id, toAccountId: null, payee: '', item: '', memo: '', paymentMethod: '', excluded: false },
   };
   const t = d.template;
   const root = h('div', { class: 'page' });
@@ -84,6 +84,7 @@ function editForm(rec, isNew) {
     const acc = select(accountOptions(), t.accountId, { onchange: (e) => { t.accountId = e.target.value; } });
     const to = t.type === 'transfer' ? select([{ value: '', label: '選択' }, ...accountOptions()], t.toAccountId ?? '', { onchange: (e) => { t.toAccountId = e.target.value || null; } }) : null;
     const payee = h('input', { class: 'input', value: t.payee ?? '', maxlength: 200, oninput: (e) => { t.payee = e.target.value; } });
+    const item = t.type !== 'transfer' ? h('input', { class: 'input', value: t.item ?? '', maxlength: 200, oninput: (e) => { t.item = e.target.value; } }) : null;
     const freq = select(Object.entries(FREQ).map(([value, label]) => ({ value, label })), d.frequency, { onchange: (e) => { d.frequency = e.target.value; draw(); } });
     const interval = h('input', { class: 'input', type: 'number', min: 1, max: 24, value: d.interval, oninput: (e) => { d.interval = Math.max(1, Math.min(24, Math.round(Number(e.target.value) || 1))); } });
     const day = h('input', { class: 'input', type: 'number', min: 1, max: 31, value: d.dayOfMonth, oninput: (e) => { d.dayOfMonth = Math.max(1, Math.min(31, Math.round(Number(e.target.value) || 1))); } });
@@ -95,6 +96,7 @@ function editForm(rec, isNew) {
       cat && field('カテゴリ', cat),
       h('div', { class: 'grid-2' }, field(t.type === 'income' ? '入金先' : t.type === 'transfer' ? '振替元' : '支払元', acc), to && field('振替先', to)),
       field('店舗名・取引先', payee),
+      item && field(t.type === 'income' ? '品名' : '購入品名', item),
       h('div', { class: 'grid-3' }, field('周期', freq), field('間隔', interval),
         d.frequency !== 'weekly' ? field('日（31=月末）', day, { hint: '月末を超える日は月末に調整' }) : h('div')),
       d.frequency === 'yearly' && field('月', month),

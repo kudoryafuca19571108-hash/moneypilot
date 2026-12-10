@@ -51,7 +51,7 @@ export function mfRows(rows) {
 }
 
 /**
- * 汎用 CSV（カード明細など）。map: { date, amount, outflow, inflow, payee, memo, category } は列番号（-1 = なし）
+ * 汎用 CSV（カード明細など）。map: { date, amount, outflow, inflow, payee, item, memo, category } は列番号（-1 = なし）
  * sign: 'expensePositive'（正の金額 = 支出。カード明細に多い）| 'signed'（負 = 支出）
  */
 export function genericRows(rows, map, { hasHeader = true, sign = 'expensePositive' } = {}) {
@@ -79,6 +79,7 @@ export function genericRows(rows, map, { hasHeader = true, sign = 'expensePositi
     out.push({
       line, date, amount,
       payee: map.payee >= 0 ? (r[map.payee] ?? '').trim() : '',
+      item: map.item >= 0 ? (r[map.item] ?? '').trim() : '',
       memo: map.memo >= 0 ? (r[map.memo] ?? '').trim() : '',
       institution: '', major: catName, minor: '', transfer: false, excluded: false,
       extId: null,
@@ -97,7 +98,8 @@ export function guessMapping(header) {
   return {
     date: find('利用日', 'ご利用日', '取引日', '日付', '年月日', 'date'),
     amount, outflow: amount >= 0 ? -1 : outflow, inflow: amount >= 0 ? -1 : inflow,
-    payee: find('利用店', 'ご利用先', '利用先', '店名', '摘要', '内容', 'お取引内容', 'description', 'payee'),
+    payee: find('利用店', 'ご利用先', '利用先', '店名', '店舗', '取引先', '摘要', '内容', 'お取引内容', 'description', 'payee'),
+    item: find('購入品', '品名', '商品名', 'item'),
     memo: find('メモ', '備考', 'memo'),
     category: find('カテゴリ', '分類', 'category'),
   };
@@ -207,7 +209,7 @@ export function planImport(normRows, { accounts, categories, txs, rules, default
     result.added.push(tx);
   };
 
-  const base = (row) => ({ id: newId('tx'), date: row.date, payee: row.payee.slice(0, 200), memo: row.memo.slice(0, 2000), paymentMethod: '', excluded: row.excluded, tags: [] });
+  const base = (row) => ({ id: newId('tx'), date: row.date, payee: row.payee.slice(0, 200), item: (row.item ?? '').slice(0, 200), memo: row.memo.slice(0, 2000), paymentMethod: '', excluded: row.excluded, tags: [] });
 
   for (const [out, inn] of pairs) {
     const ref = out.extId && inn.extId ? `${out.extId}+${inn.extId}` : out.extId;

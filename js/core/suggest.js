@@ -55,16 +55,27 @@ function shift(date, days) {
 
 /** 店舗名の候補（利用回数順、前方一致・部分一致） */
 export function payeeCandidates(txs, query, limit = 8) {
+  return textCandidates(txs, 'payee', query, limit);
+}
+
+/** 購入品名の候補（利用回数順、部分一致）。payee を指定するとその店舗での購入品だけ */
+export function itemCandidates(txs, query, limit = 8, { payee = '' } = {}) {
+  const p = normPayee(payee);
+  return textCandidates(p ? txs.filter((t) => normPayee(t.payee) === p) : txs, 'item', query, limit);
+}
+
+function textCandidates(txs, key, query, limit) {
   const q = normPayee(query);
   const m = new Map();
   for (const t of txs) {
-    if (!t.payee) continue;
-    const n = normPayee(t.payee);
+    const v = t[key];
+    if (!v) continue;
+    const n = normPayee(v);
     if (q && !n.includes(q)) continue;
-    const cur = m.get(n) ?? { payee: t.payee, count: 0, last: '' };
+    const cur = m.get(n) ?? { value: v, count: 0, last: '' };
     cur.count += 1;
-    if (t.date > cur.last) { cur.last = t.date; cur.payee = t.payee; }
+    if (t.date > cur.last) { cur.last = t.date; cur.value = v; }
     m.set(n, cur);
   }
-  return [...m.values()].sort((a, b) => b.count - a.count || (a.last < b.last ? 1 : -1)).slice(0, limit).map((x) => x.payee);
+  return [...m.values()].sort((a, b) => b.count - a.count || (a.last < b.last ? 1 : -1)).slice(0, limit).map((x) => x.value);
 }

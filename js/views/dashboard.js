@@ -78,7 +78,7 @@ function render() {
     const recent = [...all].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (a.createdAt ?? '') < (b.createdAt ?? '') ? 1 : -1)).slice(0, 6);
     return card('直近の取引', recent.length ? h('ul', { class: 'tx-list compact' }, recent.map((t) => h('li', null, h('a', { class: 'tx-row', href: `#/entry?id=${encodeURIComponent(t.id)}` },
       h('span', { class: ['tx-icon', `tx-${t.type}`] }, icon(t.type === 'income' ? 'arrowDown' : t.type === 'expense' ? 'arrowUp' : 'swap', { size: 16 })),
-      h('div', { class: 'tx-main' }, h('div', { class: 'tx-title' }, t.payee || (t.type === 'transfer' ? '振替' : idx.nameOf(t.categoryId)), t.excluded && badge('対象外', 'muted')),
+      h('div', { class: 'tx-main' }, h('div', { class: 'tx-title' }, t.payee || t.item || (t.type === 'transfer' ? '振替' : idx.nameOf(t.categoryId)), t.payee && t.item && h('span', { class: 'tx-item' }, ` ・ ${t.item}`), t.excluded && badge('対象外', 'muted')),
         h('div', { class: 'tx-sub' }, `${formatDateJa(t.date)} ・ ${t.type === 'transfer' ? `${accountName(t.accountId)} → ${accountName(t.toAccountId)}` : idx.nameOf(t.categoryId)}`)),
       amountEl(t.amount, { type: t.type }))))) : empty('まだ取引がありません'),
     { action: h('a', { href: '#/tx', class: 'link-more' }, 'すべて', icon('right', { size: 16 })) });

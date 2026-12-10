@@ -138,6 +138,51 @@ test('収入・支出・振替の登録と集計（振替は収支に含めな�
   await ctx.close();
 });
 
+test('購入品名: 店舗名の下に入力・一覧に表示・検索・編集・候補（その店舗の購入品を先に）', async () => {
+  const { ctx, page, check } = await open();
+  await go(page, '#/entry');
+  // 支出・収入では店舗名の直後に購入品名、振替では出さない
+  const labels = await page.locator('#view label.field').evaluateAll((els) => els.map((e) => e.querySelector('.field-label')?.textContent?.trim() ?? ''));
+  const iPayee = labels.findIndex((x) => x.startsWith('店舗名・取引先'));
+  assert.ok(iPayee >= 0 && labels[iPayee + 1].startsWith('購入品名'), labels.join(' | '));
+  await page.getByRole('radio', { name: '振替', exact: true }).click();
+  assert.equal(await page.locator('#entry-item').count(), 0);
+  await page.getByRole('radio', { name: '収入', exact: true }).click();
+  await waitText(page.locator('#view'), /品名/);
+  // 登録
+  await page.getByRole('radio', { name: '支出', exact: true }).click();
+  await page.fill('#entry-amount', '980');
+  await page.locator('input[list="payee-list"]').fill('テスト商店');
+  await page.fill('#entry-item', '牛乳・食パン');
+  await page.locator('.cat-chip', { hasText: '食費' }).first().click();
+  await page.click('#entry-save');
+  await page.waitForFunction(() => !location.hash.startsWith('#/entry'));
+  await addTx(page, { amount: 500, payee: '別の店', category: '食費' });
+  await go(page, '#/tx');
+  assert.match(await page.locator('.tx-list').innerText(), /テスト商店 ・ 牛乳・食パン/);
+  // 購入品名で検索できる
+  await page.getByRole('searchbox', { name: '検索' }).fill('食パン');
+  await waitText(page.locator('.tx-list'), /テスト商店/);
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  // 編集画面に購入品名が入っていて、変更が保存される
+  await page.locator('.tx-row').first().click();
+  await page.waitForSelector('#entry-item');
+  assert.equal(await page.inputValue('#entry-item'), '牛乳・食パン');
+  await page.fill('#entry-item', '牛乳');
+  await page.click('#entry-save');
+  await page.waitForFunction(() => location.hash.startsWith('#/tx'));
+  await page.reload();
+  await page.waitForSelector('.tx-list');
+  assert.match(await page.locator('.tx-list').innerText(), /テスト商店 ・ 牛乳/);
+  // 候補: 同じ店舗を入れると、その店舗での購入品が候補の先頭に出る
+  await go(page, '#/entry');
+  await page.locator('input[list="payee-list"]').fill('テスト商店');
+  await page.locator('input[list="payee-list"]').blur();
+  assert.equal(await page.locator('#item-list option').first().getAttribute('value'), '牛乳');
+  await check();
+  await ctx.close();
+});
+
 test('編集・削除と「元に戻す」、再読み込み後もデータが残る', async () => {
   const { ctx, page, check } = await open();
   await addTx(page, { type: 'expense', amount: 500, payee: '元に戻すテスト' });
@@ -791,12 +836,13 @@ test('おこづかい: 家計とは別枠（受け取りは家計の支出、使
   await page.waitForSelector('#entry-amount');
   await page.fill('#entry-amount', '1200');
   await page.locator('input[list="payee-list"]').fill('本屋（おこづかい）');
+  await page.fill('#entry-item', '文庫本');
   await page.locator('.cat-chip', { hasText: '趣味・娯楽' }).first().click();
   await page.click('#entry-save');
   await page.waitForFunction(() => location.hash.startsWith('#/allowance'));
   await waitText(page.locator('#allowance-kpi'), /使ったお金\s*¥1,200/);
   assert.match(await page.locator('#allowance-kpi').innerText(), /残高\s*¥28,800/);
-  assert.match(await page.locator('#allowance-list').innerText(), /本屋（おこづかい）[\s\S]*-¥1,200[\s\S]*メイン銀行 → おこづかい（財布）[\s\S]*\+¥30,000/);
+  assert.match(await page.locator('#allowance-list').innerText(), /本屋（おこづかい） ・ 文庫本[\s\S]*-¥1,200[\s\S]*メイン銀行 → おこづかい（財布）[\s\S]*\+¥30,000/);
   // 家計の支出 2,000 円（入力の既定口座はおこづかいの財布にならない）
   await go(page, '#/entry');
   assert.doesNotMatch(await page.locator('label.field:has-text("支払元") select, label.field:has-text("口座") select').first().locator('option:checked').innerText(), /おこづかい/);

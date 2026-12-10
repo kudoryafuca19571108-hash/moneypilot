@@ -6,7 +6,7 @@ import { app, accountOptions, categoryOptions, saveTransaction, deleteTransactio
 import { newId } from '../core/ids.js';
 import { addDays, isValidDate, parts } from '../core/dates.js';
 import { ACCOUNT_TYPES, PAYMENT_METHODS, TX_TYPE_LABEL } from '../core/schema.js';
-import { frequentCategories, suggestCategory, payeeCandidates } from '../core/suggest.js';
+import { frequentCategories, suggestCategory, payeeCandidates, itemCandidates } from '../core/suggest.js';
 import { formatYen } from '../core/money.js';
 import { firstDate } from '../core/recurring.js';
 
@@ -35,7 +35,7 @@ function methodFor(accountId) {
 function fromTemplate(tpl) {
   return {
     type: tpl.type, amount: tpl.amount || null, categoryId: tpl.categoryId ?? null, accountId: tpl.accountId ?? defaultAccount(tpl.type),
-    toAccountId: tpl.toAccountId ?? null, payee: tpl.payee ?? '', memo: tpl.memo ?? '', paymentMethod: tpl.paymentMethod ?? '', excluded: !!tpl.excluded,
+    toAccountId: tpl.toAccountId ?? null, payee: tpl.payee ?? '', item: tpl.item ?? '', memo: tpl.memo ?? '', paymentMethod: tpl.paymentMethod ?? '', excluded: !!tpl.excluded,
   };
 }
 
@@ -59,7 +59,7 @@ function initialState(params) {
   return {
     type, amount: null, date: isValidDate(params.date) ? params.date : today, categoryId: null, accountId,
     toAccountId: type === 'transfer' ? app.store.settings.lastAccount?.transferTo ?? null : null,
-    payee: '', memo: '', paymentMethod: methodFor(accountId), excluded: false, catManual: false,
+    payee: '', item: '', memo: '', paymentMethod: methodFor(accountId), excluded: false, catManual: false,
   };
 }
 
@@ -158,10 +158,26 @@ function render(params) {
     const onPayee = () => {
       st.payee = payee.value;
       if (st.type !== 'transfer') root._applySuggestion?.(suggestCategory(st.payee, { rules: app.store.list('rules'), txs: txs(), type: st.type }));
+      fillItems();
     };
     payee.addEventListener('change', onPayee);
     payee.addEventListener('blur', onPayee);
     root.append(field(st.type === 'transfer' ? '内容' : '店舗名・取引先', h('div', null, payee, dl)));
+
+    // 購入品名（支出・収入。候補はその店舗での購入品を優先）
+    const itemDl = h('datalist', { id: 'item-list' });
+    const item = h('input', { class: 'input', id: 'entry-item', value: st.item ?? '', list: 'item-list', autocomplete: 'off', maxlength: 200,
+      placeholder: st.type === 'income' ? '例: 売却した品物（任意）' : '例: 牛乳・パン（任意）', oninput: () => { st.item = item.value; } });
+    function fillItems() {
+      const all = txs();
+      const here = payee.value.trim() ? itemCandidates(all, '', 20, { payee: payee.value }) : [];
+      const rest = itemCandidates(all, '', 30).filter((x) => !here.includes(x));
+      itemDl.replaceChildren(...[...here, ...rest].slice(0, 30).map((p) => h('option', { value: p })));
+    }
+    if (st.type !== 'transfer') {
+      fillItems();
+      root.append(field(st.type === 'income' ? '品名' : '購入品名', h('div', null, item, itemDl)));
+    }
 
     const pm = select([{ value: '', label: '（口座から自動）' }, ...PAYMENT_METHODS.map((m) => ({ value: m, label: m }))], st.paymentMethod ?? '', { onchange: () => { st.paymentMethod = pm.value; } });
     const memo = h('textarea', { class: 'input', rows: 2, maxlength: 2000, placeholder: 'メモ（任意）', oninput: () => { st.memo = memo.value; } });
@@ -177,11 +193,12 @@ function render(params) {
       st.amount = amount.getAmount();
       st.date = dateInput.value;
       st.payee = payee.value.trim();
+      st.item = item.value.trim();
       const err = validate(st);
       if (err) { toast(err, { type: 'error' }); return; }
       const tx = {
         id: st.id ?? newId('tx'), date: st.date, type: st.type, amount: st.amount, categoryId: st.type === 'transfer' ? null : st.categoryId,
-        accountId: st.accountId, toAccountId: st.type === 'transfer' ? st.toAccountId : null, payee: st.payee, memo: st.memo ?? '',
+        accountId: st.accountId, toAccountId: st.type === 'transfer' ? st.toAccountId : null, payee: st.payee, item: st.type === 'transfer' ? '' : st.item ?? '', memo: st.memo ?? '',
         paymentMethod: st.type === 'transfer' ? '' : st.paymentMethod ?? '', excluded: st.type === 'transfer' ? false : !!st.excluded,
         tags: st.tags ?? [], source: st.source ?? { kind: st.templateId ? 'template' : 'manual', ref: null },
         ...(st.linkId ? { linkId: st.linkId } : {}), ...(st.recurringId ? { recurringId: st.recurringId } : {}), ...(st.createdAt ? { createdAt: st.createdAt } : {}),
@@ -194,7 +211,7 @@ function render(params) {
         if (tp) await app.store.commit([{ store: 'templates', put: { ...tp, useCount: (tp.useCount ?? 0) + 1, lastUsedAt: new Date().toISOString() } }], { undoable: false });
       }
       if (cont) {
-        Object.assign(st, { id: undefined, amount: null, payee: '', memo: '', categoryId: null, catManual: false, excluded: false, templateId: null });
+        Object.assign(st, { id: undefined, amount: null, payee: '', item: '', memo: '', categoryId: null, catManual: false, excluded: false, templateId: null });
         draw();
         root.querySelector('#entry-amount')?.focus();
       } else app.navigate(st.editing ? listRoute(st) : app.prevHash ?? '#/home');
@@ -248,7 +265,7 @@ async function saveAsTemplate(st, amount) {
   openSheet('テンプレートに登録', h('div', null, field('テンプレート名', name), h('label', { class: 'check' }, keepAmount, `金額（${formatYen(amount ?? 0)}）も保存する`)), {
     actions: [{ label: 'キャンセル' }, { label: '登録', primary: true, onClick: async () => {
       if (!name.value.trim()) { toast('名前を入力してください', { type: 'error' }); return false; }
-      const tpl = { type: st.type, amount: keepAmount.checked ? amount ?? 0 : 0, categoryId: st.categoryId, accountId: st.accountId, toAccountId: st.toAccountId, payee: st.payee, memo: st.memo, paymentMethod: st.paymentMethod, excluded: st.excluded };
+      const tpl = { type: st.type, amount: keepAmount.checked ? amount ?? 0 : 0, categoryId: st.categoryId, accountId: st.accountId, toAccountId: st.toAccountId, payee: st.payee, item: st.type === 'transfer' ? '' : st.item ?? '', memo: st.memo, paymentMethod: st.paymentMethod, excluded: st.excluded };
       await app.store.commit([{ store: 'templates', put: { id: newId('tpl'), name: name.value.trim(), order: app.store.list('templates').length, useCount: 0, template: tpl } }], { label: 'テンプレートの登録' });
       toast('テンプレートに登録しました');
       return true;
@@ -261,7 +278,7 @@ function makeRecurring(st, amount) {
   const rec = {
     id: newId('rec'), name: st.payee || TX_TYPE_LABEL[st.type], active: true, autoPost: true, frequency: 'monthly', interval: 1, dayOfMonth: d, month: null,
     startDate: addDays(st.date, 1), endDate: null, isSubscription: false,
-    template: { type: st.type, amount: amount ?? st.amount, categoryId: st.categoryId, accountId: st.accountId, toAccountId: st.toAccountId, payee: st.payee, memo: st.memo, paymentMethod: st.paymentMethod, excluded: st.excluded },
+    template: { type: st.type, amount: amount ?? st.amount, categoryId: st.categoryId, accountId: st.accountId, toAccountId: st.toAccountId, payee: st.payee, item: st.type === 'transfer' ? '' : st.item ?? '', memo: st.memo, paymentMethod: st.paymentMethod, excluded: st.excluded },
   };
   rec.nextDate = firstDate(rec);
   app.pendingRecurring = rec;

@@ -63,7 +63,7 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 | categoryId | 大分類または小分類の ID（振替は null） |
 | accountId | 支出: 支払元 / 収入: 入金先 / 振替: 振替元 |
 | toAccountId | 振替先（振替のみ） |
-| paymentMethod, payee, memo | 支払方法・店舗名/取引先・メモ |
+| paymentMethod, payee, item, memo | 支払方法・店舗名/取引先・購入品名（v0.11.0。任意・200 文字まで。振替は空。ない取引は空として扱う）・メモ |
 | excluded | 集計対象外（収支に含めないが残高には反映） |
 | tags | 文字列配列（将来の集計用） |
 | source | { kind: manual/template/recurring/csv/dividend/bonus/card-payment, ref } ref は重複防止キー（CSV の ID、定期取引の `<id>:<日付>`） |
@@ -74,7 +74,7 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 
 | ストア | 主なフィールド |
 |---|---|
-| recurring | name, active, autoPost, frequency(monthly/yearly/weekly), interval, dayOfMonth(31=月末), month, startDate, endDate, nextDate, isSubscription, template{type, amount, categoryId, accountId, toAccountId, payee, memo, paymentMethod, excluded} |
+| recurring | name, active, autoPost, frequency(monthly/yearly/weekly), interval, dayOfMonth(31=月末), month, startDate, endDate, nextDate, isSubscription, template{type, amount, categoryId, accountId, toAccountId, payee, item, memo, paymentMethod, excluded} |
 | templates | name, order, useCount, template{…} |
 | budgets | categoryId(大分類 ID または '*'=全体), period('month'\|'year'), key('default'\|'YYYY-MM'\|'YYYY'), amount |
 | valuations | accountId, date, value(符号付き。その日の終了時点の残高), note |

@@ -215,7 +215,7 @@ export function validateRecord(store, r) {
       req(isId(r.accountId), '口座が不正');
       req(r.type !== 'transfer' || (isId(r.toAccountId) && r.toAccountId !== r.accountId), '振替先口座が不正');
       req(r.categoryId == null || isId(r.categoryId), 'カテゴリが不正');
-      req(isOptStr(r.payee, 200) && isOptStr(r.memo, 2000) && isOptStr(r.paymentMethod, 40), '文字列項目が不正');
+      req(isOptStr(r.payee, 200) && isOptStr(r.item, 200) && isOptStr(r.memo, 2000) && isOptStr(r.paymentMethod, 40), '文字列項目が不正');
       req(r.tags == null || (Array.isArray(r.tags) && r.tags.every((t) => isStr(t, 40))), 'タグが不正');
       break;
     case 'recurring':

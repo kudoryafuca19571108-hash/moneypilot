@@ -21,7 +21,7 @@ function filtered() {
   if (state.accountId) list = list.filter((t) => t.accountId === state.accountId || t.toAccountId === state.accountId);
   if (state.categoryId) list = list.filter((t) => t.categoryId === state.categoryId || idx.majorOf(t.categoryId)?.id === state.categoryId);
   if (state.excluded === 'only') list = list.filter((t) => t.excluded);
-  if (q) list = list.filter((t) => normPayee(`${t.payee} ${t.memo} ${idx.nameOf(t.categoryId)} ${t.amount}`).includes(q));
+  if (q) list = list.filter((t) => normPayee(`${t.payee} ${t.item ?? ''} ${t.memo} ${idx.nameOf(t.categoryId)} ${t.amount}`).includes(q));
   const [key, dir] = state.sort.split('-');
   const k = dir === 'asc' ? 1 : -1;
   list.sort((a, b) => {
@@ -60,7 +60,7 @@ function render(params) {
     kpi('収入', formatYen(sum.income), { tone: 'pos' }), kpi('支出', formatYen(sum.expense), { tone: 'neg' }), kpi('収支', formatYen(sum.balance, { sign: true }), { tone: sum.balance >= 0 ? 'pos' : 'neg' })));
 
   // 検索・絞り込み
-  const search = h('input', { class: 'input', type: 'search', placeholder: '店舗名・メモ・カテゴリ・金額で検索', value: state.q, 'aria-label': '検索' });
+  const search = h('input', { class: 'input', type: 'search', placeholder: '店舗名・購入品名・メモ・カテゴリ・金額で検索', value: state.q, 'aria-label': '検索' });
   search.addEventListener('input', () => { state.q = search.value; drawList(); });
   const activeFilters = [state.type, state.accountId, state.categoryId, state.excluded].filter(Boolean).length;
   root.append(h('div', { class: 'toolbar' },
@@ -94,11 +94,11 @@ function render(params) {
   }
 
   function txRow(t, idx2) {
-    const title = t.payee || (t.type === 'transfer' ? '振替' : idx2.nameOf(t.categoryId));
+    const title = t.payee || t.item || (t.type === 'transfer' ? '振替' : idx2.nameOf(t.categoryId));
     const sub = t.type === 'transfer' ? `${accountName(t.accountId)} → ${accountName(t.toAccountId)}` : `${idx2.nameOf(t.categoryId)} ・ ${accountName(t.accountId)}`;
     const check = state.selecting ? h('input', { type: 'checkbox', class: 'row-check', checked: state.selected.has(t.id), 'aria-label': `${title} を選択`, onchange: (e) => { if (e.target.checked) state.selected.add(t.id); else state.selected.delete(t.id); drawBulk(); } }) : null;
     const body = h('div', { class: 'tx-main' },
-      h('div', { class: 'tx-title' }, title, t.excluded && badge('対象外', 'muted'), t.linkId && badge(t.linkId.kind === 'dividend' ? '配当連携' : '賞与連携', 'info'), t.recurringId && badge('定期', 'muted'), t.type === 'transfer' && app.store.get('accounts', t.toAccountId)?.book !== app.store.get('accounts', t.accountId)?.book && badge('おこづかい', 'info')),
+      h('div', { class: 'tx-title' }, title, t.payee && t.item && h('span', { class: 'tx-item' }, ` ・ ${t.item}`), t.excluded && badge('対象外', 'muted'), t.linkId && badge(t.linkId.kind === 'dividend' ? '配当連携' : '賞与連携', 'info'), t.recurringId && badge('定期', 'muted'), t.type === 'transfer' && app.store.get('accounts', t.toAccountId)?.book !== app.store.get('accounts', t.accountId)?.book && badge('おこづかい', 'info')),
       h('div', { class: 'tx-sub' }, sub, t.memo && h('span', { class: 'tx-memo' }, ` ・ ${t.memo}`)));
     const content = [check, h('span', { class: ['tx-icon', `tx-${t.type}`] }, icon(t.type === 'income' ? 'arrowDown' : t.type === 'expense' ? 'arrowUp' : 'swap', { size: 18 })), body, amountEl(t.amount, { type: t.type })];
     if (state.selecting) return h('li', null, h('label', { class: 'tx-row' }, content));

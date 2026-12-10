@@ -68,11 +68,11 @@ function render() {
   root.append(card('この月の入出金', list.length ? h('ul', { class: 'tx-list', id: 'allowance-list' }, list.map((t) => {
     const v = byId.get(t.id) ?? t;
     const cross = v.crossBook;
-    const title = t.payee || (cross ? (v.type === 'income' ? '家計から受け取り' : '家計へ戻した') : t.type === 'transfer' ? '振替' : idx.nameOf(t.categoryId));
+    const title = t.payee || t.item || (cross ? (v.type === 'income' ? '家計から受け取り' : '家計へ戻した') : t.type === 'transfer' ? '振替' : idx.nameOf(t.categoryId));
     const sub = t.type === 'transfer' ? `${accountName(t.accountId)} → ${accountName(t.toAccountId)}` : `${idx.nameOf(t.categoryId)} ・ ${accountName(t.accountId)}`;
     return h('li', null, h('a', { class: 'tx-row', href: `#/entry?id=${encodeURIComponent(t.id)}` },
       h('span', { class: ['tx-icon', `tx-${v.type}`] }, icon(v.type === 'income' ? 'arrowDown' : v.type === 'expense' ? 'arrowUp' : 'swap', { size: 18 })),
-      h('div', { class: 'tx-main' }, h('div', { class: 'tx-title' }, title, cross && badge('家計', 'info')), h('div', { class: 'tx-sub' }, formatDateJa(t.date), ' ・ ', sub, t.memo && h('span', { class: 'tx-memo' }, ` ・ ${t.memo}`))),
+      h('div', { class: 'tx-main' }, h('div', { class: 'tx-title' }, title, t.payee && t.item && h('span', { class: 'tx-item' }, ` ・ ${t.item}`), cross && badge('家計', 'info')), h('div', { class: 'tx-sub' }, formatDateJa(t.date), ' ・ ', sub, t.memo && h('span', { class: 'tx-memo' }, ` ・ ${t.memo}`))),
       amountEl(v.amount, { type: v.type })));
   })) : empty('この月の入出金はありません')));
 
