@@ -43,6 +43,23 @@ function render() {
     kpi('純資産', formatYen(nw.net), { tone: nw.net >= 0 ? 'pos' : 'neg' }),
     kpi('現預金 : 投資', cashTotal + investTotal > 0 ? `${formatPct(cashTotal / (cashTotal + investTotal), 0)} : ${formatPct(investTotal / (cashTotal + investTotal), 0)}` : '—', { sub: `${formatYen(cashTotal)} / ${formatYen(investTotal)}` })));
 
+  // 保有銘柄の取得額がまだ口座の残高に反映されていない口座（v0.9.0 より前に取り込んだデータなど）
+  const hs = store.list('holdings');
+  const unsynced = accounts.filter((a) => !a.archived && ACCOUNT_TYPES[a.type].group === 'invest'
+    && hs.some((x) => x.accountId === a.id)
+    && !vals.some((v) => v.accountId === a.id && v.source === 'holdings-cost')
+    && bal(a.id) !== accountHoldingCost(a.id, hs));
+  if (unsynced.length) {
+    root.append(h('div', { class: 'notice notice-warn', id: 'holdings-sync-notice' }, icon('alert', { size: 18 }),
+      h('span', null, `保有銘柄の取得額が、口座の残高に反映されていません（${unsynced.map((a) => a.name).join('、')}）。`),
+      h('button', { type: 'button', class: 'btn btn-small', id: 'btn-holdings-sync', onclick: () => syncHoldingAccounts(unsynced) }, '残高に反映')));
+  }
+  const unlinked = hs.filter((x) => !x.accountId || !accounts.some((a) => a.id === x.accountId)).length;
+  if (unlinked) {
+    root.append(h('div', { class: 'notice notice-info' }, icon('alert', { size: 18 }),
+      h('span', null, `証券口座が未設定の銘柄が ${unlinked} 件あります。銘柄を開いて証券口座を選ぶと、その口座の残高に取得額が反映されます。`)));
+  }
+
   // 口座一覧（グループ別）
   const groups = ['cash', 'invest', 'other', 'debt'];
   const listCard = h('div', { class: 'acc-groups' });
@@ -137,6 +154,32 @@ function costValuationOp(accountId, value, note) {
   return { store: 'valuations', put: { ...(same ?? {}), id: same?.id ?? newId('val'), accountId, date: today, value, note, source: 'holdings-cost' } };
 }
 
+/** 保有銘柄の変更後に、関係する口座の本日の残高を取得額の合計で記録する操作（同じ commit に入れて、元に戻すも一緒に戻す） */
+function costSyncOps(accountIds, holdingsAfter, note) {
+  const accounts = app.store.list('accounts');
+  return [...new Set(accountIds)].filter((id) => id && accounts.some((a) => a.id === id && ACCOUNT_TYPES[a.type].group === 'invest'))
+    .map((id) => costValuationOp(id, accountHoldingCost(id, holdingsAfter), note));
+}
+
+/** 保有銘柄を変更したときの、変更後の保有銘柄一覧 */
+function holdingsAfter(put, delId) {
+  const m = new Map(app.store.list('holdings').map((x) => [x.id, x]));
+  if (put) m.set(put.id, put);
+  if (delId) m.delete(delId);
+  return [...m.values()];
+}
+
+async function syncHoldingAccounts(list) {
+  const hs = app.store.list('holdings');
+  const ok = await confirmDialog('次の口座の本日の残高を、保有銘柄の取得額の合計で記録しますか？', {
+    title: '保有銘柄を口座の残高に反映', confirmText: '反映する',
+    detail: `${list.map((a) => `${a.name}: ${formatYen(accountHoldingCost(a.id, hs))}`).join('\n')}\n\n以後は、銘柄の追加・編集・削除と配当カレンダーの取り込みのたびに自動で反映します。口座内の現金（買付余力）は含みません。`,
+  });
+  if (!ok) return;
+  await app.store.commit(list.map((a) => costValuationOp(a.id, accountHoldingCost(a.id, hs), '保有銘柄の取得額')), { label: '保有銘柄を残高に反映' });
+  toast('口座の残高に反映しました', { action: undoAction });
+}
+
 async function recordFromHoldings(a) {
   const v = accountHoldingCost(a.id, app.store.list('holdings'));
   const ok = await confirmDialog(`${a.name} の本日の残高を ${formatYen(v)}（保有銘柄の取得額の合計）として記録しますか？`, { detail: '口座内の現金（買付余力）がある場合は、記録後に評価額を修正してください。' });
@@ -161,22 +204,24 @@ export function holdingSheet(x) {
   const toNum = (el) => { const v = Number(String(el.value).normalize('NFKC').replace(/,/g, '')); return Number.isFinite(v) && v >= 0 ? v : NaN; };
   openSheet(isNew ? '銘柄を追加' : '銘柄を編集', h('div', null,
     h('div', { class: 'grid-2' }, field('証券コード', code), field('銘柄名', name)),
-    h('div', { class: 'grid-2' }, field('種類', cls), field('証券口座', acc)),
+    h('div', { class: 'grid-2' }, field('種類', cls), field('証券口座', acc, { hint: '保存すると、この口座の本日の残高を保有銘柄の取得額の合計で記録します' })),
     field('口座区分', taxType, { hint: d.extKey ? '配当カレンダーから取り込んだ銘柄です。次回の取り込みで数量・取得単価・配当・口座は上書きされます' : '' }),
     h('div', { class: 'grid-2' }, field('保有数量（株・口）', shares), field('平均取得単価（円）', avg, { hint: '取得額 = 数量 × 平均取得単価 で管理します' })),
     field('1株あたり年間配当（円・税引前）', dps), field('メモ', note)), {
     actions: [
       !isNew && { label: '削除', danger: true, onClick: async () => {
-        await app.store.commit([{ store: 'holdings', del: d.id }], { label: '銘柄の削除' });
-        toast('銘柄を削除しました', { action: undoAction });
+        const sync = costSyncOps([x.accountId], holdingsAfter(null, d.id), '保有銘柄の削除（取得額）');
+        await app.store.commit([{ store: 'holdings', del: d.id }, ...sync], { label: '銘柄の削除' });
+        toast(sync.length ? '銘柄を削除しました（口座の残高も更新）' : '銘柄を削除しました', { action: undoAction });
       } },
       { label: 'キャンセル' },
       { label: '保存', primary: true, onClick: async () => {
         const rec = { ...d, code: code.value.trim(), name: name.value.trim(), assetClass: cls.value, accountId: acc.value || null, taxType: taxType.value || null, shares: toNum(shares), avgCost: toNum(avg) || 0, dividendPerShare: toNum(dps) || 0, note: note.value };
         if (!rec.name) { toast('銘柄名を入力してください', { type: 'error' }); return false; }
         if (!Number.isFinite(rec.shares)) { toast('保有数量を正しく入力してください', { type: 'error' }); return false; }
-        try { await app.store.commit([{ store: 'holdings', put: rec }], { label: isNew ? '銘柄の追加' : '銘柄の編集' }); } catch (e) { toast(e.message, { type: 'error' }); return false; }
-        toast('保存しました', { action: undoAction });
+        const sync = costSyncOps([x?.accountId, rec.accountId], holdingsAfter(rec), isNew ? '保有銘柄の追加（取得額）' : '保有銘柄の編集（取得額）');
+        try { await app.store.commit([{ store: 'holdings', put: rec }, ...sync], { label: isNew ? '銘柄の追加' : '銘柄の編集' }); } catch (e) { toast(e.message, { type: 'error' }); return false; }
+        toast(sync.length ? '保存しました（口座の残高も取得額で更新）' : '保存しました', { action: undoAction });
         return true;
       } },
     ].filter(Boolean),

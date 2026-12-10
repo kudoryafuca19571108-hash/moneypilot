@@ -728,6 +728,52 @@ test('配当カレンダーの出力を読み込んで保有銘柄に反映（�
   await ctx.close();
 });
 
+test('保有銘柄の取得額を投資口座の残高に反映（既存データは 1 回の操作、以後は追加・編集・削除で自動）', async () => {
+  const { ctx, page, check } = await open();
+  await restoreDemo(page); // 架空データ: サンプル証券に 3 銘柄（取得額 720,000 + 760,000 + 2,280,000 = 3,760,000）、残高は過去の評価額 + その後の入出金
+  await go(page, '#/assets');
+  const accRow = page.locator('.acc-row', { hasText: 'サンプル証券' });
+  assert.doesNotMatch(await accRow.innerText(), /¥3,760,000/);
+  const notice = page.locator('#holdings-sync-notice');
+  assert.match(await notice.innerText(), /口座の残高に反映されていません（サンプル証券）/);
+  await page.click('#btn-holdings-sync');
+  assert.match(await page.locator('.sheet').last().innerText(), /サンプル証券: ¥3,760,000/);
+  await page.getByRole('button', { name: '反映する' }).click();
+  await waitText(accRow, /¥3,760,000/);
+  assert.equal(await notice.count(), 0, '反映後は案内を出さない');
+  // 編集: サンプル商事 200 → 300 株（+380,000）で自動反映
+  const editShares = async (name, shares) => {
+    await page.locator('.link-btn', { hasText: name }).click();
+    await page.locator('.sheet label.field:has-text("保有数量") input').fill(String(shares));
+    await page.evaluate(() => document.getElementById('toast-root').replaceChildren());
+    await page.locator('.sheet').last().getByRole('button', { name: '保存' }).click();
+    await waitText(page.locator('.toast-msg').last(), /口座の残高も取得額で更新/);
+  };
+  await editShares('サンプル商事', 300);
+  await waitText(accRow, /¥4,140,000/);
+  // 元に戻すと残高も戻る
+  await page.locator('.toast').last().getByRole('button', { name: '元に戻す' }).click();
+  await waitText(accRow, /¥3,760,000/);
+  // 削除: サンプル電機（-720,000）
+  await page.locator('.link-btn', { hasText: 'サンプル電機' }).click();
+  await page.locator('.sheet').last().getByRole('button', { name: '削除' }).click();
+  await waitText(accRow, /¥3,040,000/);
+  // 同じ日の記録は口座ごとに 1 件（置き換え）
+  await accRow.click();
+  assert.equal(await page.locator('.sheet .plain-list li', { hasText: '取得額' }).count(), 1);
+  assert.match(await page.locator('.sheet .plain-list li', { hasText: '取得額' }).innerText(), /12\/8[\s\S]*¥3,040,000/);
+  await page.locator('.sheet').last().getByRole('button', { name: '閉じる' }).click();
+  // 証券口座が未設定の銘柄は案内を出す
+  await page.locator('#view').getByRole('button', { name: '銘柄を追加' }).click();
+  await page.locator('.sheet label.field:has-text("銘柄名") input').fill('口座なしテスト');
+  await page.locator('.sheet label.field:has-text("保有数量") input').fill('10');
+  await page.locator('.sheet').last().getByRole('button', { name: '保存' }).click();
+  await waitText(page.locator('#view'), /証券口座が未設定の銘柄が 1 件あります/);
+  assert.match(await accRow.innerText(), /¥3,040,000/);
+  await check();
+  await ctx.close();
+});
+
 test('予算設定と着地予測、定期取引の自動登録', async () => {
   const { ctx, page, check } = await open();
   await go(page, '#/budget');

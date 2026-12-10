@@ -5,7 +5,7 @@
 // Service Worker 内にも SecurityGuard を入れる（同一オリジン以外への通信を止める）
 importScripts('./js/security/guard.js');
 
-const CACHE = 'moneypilot-v0.8.0';
+const CACHE = 'moneypilot-v0.9.0';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
