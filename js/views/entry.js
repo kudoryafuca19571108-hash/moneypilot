@@ -185,12 +185,26 @@ function render(params) {
       root.append(field(st.type === 'income' ? '品名' : '購入品名', h('div', null, item, itemDl)));
     }
 
-    const pm = select([{ value: '', label: '（口座から自動）' }, ...PAYMENT_METHODS.map((m) => ({ value: m, label: m }))], st.paymentMethod ?? '', { onchange: () => { st.paymentMethod = pm.value; } });
+    // 支払方法「ポイント」は支払元をポイントの口座にする（支払方法は表示用で、残高は支払元の口座で計算するため）
+    const pmHint = h('span', { class: 'field-hint', id: 'pm-hint' });
+    const pm = select([{ value: '', label: '（口座から自動）' }, ...PAYMENT_METHODS.map((m) => ({ value: m, label: m }))], st.paymentMethod ?? '', { onchange: () => {
+      st.paymentMethod = pm.value;
+      pmHint.textContent = '';
+      if (pm.value !== 'ポイント' || linked) return;
+      const cur = app.store.get('accounts', st.accountId);
+      if (cur && ACCOUNT_TYPES[cur.type].group === 'points') return;
+      const pts = app.store.list('accounts').filter((a) => !a.archived && ACCOUNT_TYPES[a.type].group === 'points').sort((a, b) => a.order - b.order);
+      const pt = pts.find((a) => (a.book ?? 'household') === (cur?.book ?? 'household')) ?? pts[0];
+      if (!pt) { pmHint.textContent = 'ポイントの口座がないため、ポイントの残高には反映されません（資産 → 口座を追加 → 種別「ポイント」）'; return; }
+      st.accountId = pt.id;
+      accSel.value = pt.id;
+      pmHint.textContent = `支払元をポイントの口座「${pt.name}」にしました（残高から減ります）`;
+    } });
     const memo = h('textarea', { class: 'input', rows: 2, maxlength: 2000, placeholder: 'メモ（任意）', oninput: () => { st.memo = memo.value; } });
     memo.value = st.memo ?? '';
     const details = h('details', { class: 'more-fields', open: !!(st.memo || st.excluded || (st.editing && st.paymentMethod)) },
       h('summary', null, '詳細（支払方法・メモ・集計対象）'),
-      st.type !== 'transfer' && field('支払方法', pm),
+      st.type !== 'transfer' && field('支払方法', h('div', null, pm, pmHint)),
       field('メモ', memo),
       st.type !== 'transfer' && toggle('集計対象外にする（立替・精算など。残高には反映）', st.excluded, (v) => { st.excluded = v; }));
     root.append(details);

@@ -12,11 +12,11 @@ function render(params) {
   const list = app.store.list('accounts').sort((a, b) => a.order - b.order);
   const root = h('div', { class: 'page' }, pageHeader('口座管理', { back: '#/more', actions: [h('a', { class: 'btn btn-small btn-primary', href: '#/accounts?new=1' }, icon('plus', { size: 16 }), '追加')] }));
   if (!list.length) { root.append(empty('口座がありません')); return root; }
-  for (const g of ['cash', 'invest', 'other', 'debt', 'allowance']) {
+  for (const g of ['cash', 'invest', 'other', 'points', 'debt', 'allowance']) {
     // おこづかいの口座は家計とは別のまとまりで表示する（js/core/books.js）
     const items = g === 'allowance' ? list.filter((a) => a.book === 'allowance') : list.filter((a) => a.book !== 'allowance' && ACCOUNT_TYPES[a.type].group === g);
     if (!items.length) continue;
-    root.append(card(g === 'allowance' ? 'おこづかい（家計とは別枠）' : ACCOUNT_GROUP_LABEL[g], h('ul', { class: 'manage-list' }, items.map((a, i) => h('li', { class: a.archived && 'archived' },
+    root.append(card(g === 'allowance' ? 'おこづかい（家計とは別枠）' : g === 'points' ? 'ポイント（資産に含めない）' : ACCOUNT_GROUP_LABEL[g], h('ul', { class: 'manage-list' }, items.map((a, i) => h('li', { class: a.archived && 'archived' },
       h('a', { class: 'manage-main', href: `#/accounts?id=${encodeURIComponent(a.id)}` }, h('strong', null, a.name), h('small', null, ACCOUNT_TYPES[a.type].label, a.institution ? ` ・ ${a.institution}` : '')),
       a.archived && badge('非表示', 'muted'),
       iconButton('arrowUp', '上へ', () => move(items, i, -1)),
@@ -56,8 +56,12 @@ function editForm(a, params = {}) {
   const payAcc = select([{ value: '', label: '（未設定）' }, ...accountOptions({ filter: (x) => x.id !== d.id && ACCOUNT_TYPES[x.type].cls === 'asset' })], d.card?.paymentAccountId ?? '');
   cardBox.append(h('h3', { class: 'sub-title' }, 'カード設定'), h('div', { class: 'grid-3' }, field('締め日（31=月末）', closing), field('支払月', payOffset), field('支払日', payDay)), field('引き落とし口座', payAcc));
   const openingLabel = h('span', { class: 'field-label' });
+  const includeBox = h('div', null, toggle('総資産・純資産の集計に含める', include, (v) => { include = v; }));
+  const pointsNote = h('p', { class: 'small muted', id: 'points-note' }, 'ポイントは総資産・純資産に含めません（資産画面の「ポイント」に別枠で表示）。');
   const syncType = () => {
     cardBox.hidden = type.value !== 'credit_card';
+    includeBox.hidden = ACCOUNT_TYPES[type.value].group === 'points';
+    pointsNote.hidden = !includeBox.hidden;
     openingLabel.textContent = isDebt() ? '開始時点の残高（借入・未払額）' : '開始時点の残高';
     if (isNew) valuation.value = ACCOUNT_TYPES[type.value].valuation ?? 'flow';
   };
@@ -88,7 +92,7 @@ function editForm(a, params = {}) {
       h('div', { class: 'grid-2' }, h('label', { class: 'field' }, openingLabel, opening), field('開始日', openingDate, { hint: 'この日以降の残高に開始残高を含めます' })),
       field('残高の計算方法', valuation, { hint: '評価額を記録する口座でも、記録日以降の入出金は自動で反映します' }),
       cardBox,
-      toggle('総資産・純資産の集計に含める', include, (v) => { include = v; }),
+      includeBox, pointsNote,
       toggle('非表示にする（入力候補に出さない。過去の取引は残ります）', archived, (v) => { archived = v; }),
       field('メモ', note))),
     h('div', { class: 'form-actions' },

@@ -38,7 +38,7 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 | openingDate | date | 開始日（この日以降の残高に開始残高を含める） |
 | valuation | 'flow' \| 'snapshot' | 取引から計算 / 評価額を記録（UI 上の区別。どちらも評価額記録があれば優先） |
 | card | object \| null | カードのみ: closingDay, paymentDay, paymentMonthOffset, paymentAccountId |
-| includeInNetWorth | bool | 資産集計に含める |
+| includeInNetWorth | bool | 資産集計に含める（種別「ポイント」とおこづかいの口座は設定によらず含めない） |
 | archived, order, note | | 非表示・並び順・メモ |
 
 ### categories（カテゴリ）
@@ -77,7 +77,7 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 | recurring | name, active, autoPost, frequency(monthly/yearly/weekly), interval, dayOfMonth(31=月末), month, startDate, endDate, nextDate, isSubscription, template{type, amount, categoryId, accountId, toAccountId, payee, item, memo, paymentMethod, excluded} |
 | templates | name, order, useCount, template{…} |
 | budgets | categoryId(大分類 ID または '*'=全体), period('month'\|'year'), key('default'\|'YYYY-MM'\|'YYYY'), amount |
-| valuations | accountId, date, value(符号付き。その日の終了時点の残高), note |
+| valuations | accountId, date, value(符号付き。評価額の口座はその日の終了時点、取引から計算する口座は記録した時点の残高), note, createdAt |
 | holdings | code, name, assetClass, accountId, shares, avgCost, price, priceDate, dividendPerShare, taxType（'nisa' \| 'taxable' \| なし。v0.5.0）, extKey（取り込み元の識別子。配当カレンダーは `divcal:証券会社:区分:コード`。v0.5.0） |
 | dividends | holdingId, code, name, accountId, date, gross, tax, net, reinvest, txId(連携取引) |
 | bonuses | title, payDate, plannedGross, plannedNet, actualGross, actualNet, accountId, allocations[{key,label,planned,actual}], txId, payslipId（反映した賞与明細。v0.6.0。あれば実績は明細が正で、収入取引は明細側の 1 件だけ） |
@@ -99,8 +99,8 @@ sw.js: アプリ本体の静的ファイルのみキャッシュ（家計デー�
 - **集計月**: 設定の開始日 s（1〜28）で決まる。s = 1 は暦月、s > 1 は「前月 s 日〜当月 s−1 日」を当月とする（土日祝の補正なし）。`dates.js` の `periodOf / periodStart / periodEnd` に集約し、収支・予算・レポート・取引一覧・純資産推移（集計月の末日時点）・定期取引の月内予定で使う。給与明細の対象月・カードの締め日・配当の年集計は `ymOf`（暦月）。
 - **配当カレンダー取り込み**: `divcal.js`。銘柄は `extKey` で対応付け、初回は同じ口座・コードの手入力銘柄にひも付け。前回取り込んで今回無い銘柄は削除候補（利用者が選択）。取り込み先の口座には、取得額の合計を当日の評価額として記録できる（`valuations.source = 'holdings-cost'`、同じ日は置き換え）。
 - **保有銘柄**: 取得額 = 数量 × 平均取得単価 で管理（v0.7.0）。予想配当 = 数量 × 1株配当、取得利回り = 予想配当 ÷ 取得額。`price` / `priceDate` は保存データに残すが使わない。投資口座の残高は、銘柄の追加・編集・削除・取り込みと同じ commit で、その日の評価額（`source: 'holdings-cost'`、口座ごとに 1 日 1 件）として記録する（v0.9.0）。
-- **口座残高（日付 D 時点）**: D 以前に評価額記録があれば「最新の評価額 + 評価日より後の取引の増減」、なければ「(D ≥ 開始日なら開始残高) + D 以前の取引の増減」。収入 +、支出 −、振替は元 −・先 +。
-- **純資産**: 資産集計に含める口座の残高合計。資産口座の残高が正なら総資産、負債口座の残高が負なら総負債。
+- **口座残高（日付 D 時点）**: D 以前に評価額記録があれば「最新の評価額 + 評価日より後の取引の増減」（取引から計算する口座の残高修正は、評価日と同じ日の取引のうち `createdAt` が記録の `createdAt` より後のものも加える。v0.13.0）、なければ「(D ≥ 開始日なら開始残高) + D 以前の取引の増減」。収入 +、支出 −、振替は元 −・先 +。
+- **純資産**: 資産集計に含める口座の残高合計（種別「ポイント」は含めず `netWorthFrom().points` に合計を返す。v0.13.0）。資産口座の残高が正なら総資産、負債口座の残高が負なら総負債。
 - **月別資産増減**: 純資産の増減 = 収支 + 「評価損益・その他」（評価額変動・集計対象外取引・残高修正）。
 - **予算の着地予測**: 固定費は実績 + 予定済み定期支出。変動費は 実績 + 残り日数 × (w × 今月の日次ペース + (1−w) × 予算（なければ過去3か月平均）/ 日数)、w = 経過日数 / 集計月の日数、さらに予定済み定期支出を加算。
 - **定期取引**: 月末を超える日は月末に丸める（31 日 → 2 月は 28/29 日）。`source.ref` で二重生成を防止。

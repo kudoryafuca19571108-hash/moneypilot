@@ -1022,6 +1022,53 @@ test('v0.9.0 のデータ（DB バージョン 2・スキーマ 2）を引き継
   await ctx.close();
 });
 
+test('ポイント: 資産とは別枠、支払方法「ポイント」で支払元をポイントの口座に、残高修正の後の入力も反映', async () => {
+  const { ctx, page, check } = await open();
+  // ポイントの口座を追加（開始残高 1,000）
+  await go(page, '#/accounts?new=1');
+  await page.locator('label.field:has-text("口座名") input').fill('テストポイント');
+  await page.locator('label.field:has-text("種別") select').selectOption('points');
+  assert.ok(await page.locator('#points-note').isVisible());
+  assert.equal(await page.getByText('総資産・純資産の集計に含める').isVisible(), false);
+  await page.locator('label.field:has-text("開始時点の残高") input').fill('1000');
+  await page.getByRole('button', { name: '保存' }).click();
+  await page.waitForFunction(() => location.hash === '#/accounts');
+  assert.match(await page.locator('#view').innerText(), /ポイント（資産に含めない）[\s\S]*テストポイント/);
+  // 資産: 総資産・純資産に含めず、別枠に表示
+  await go(page, '#/assets');
+  await waitText(page.locator('#points-list'), /合計\s*¥1,000[\s\S]*テストポイント/);
+  assert.match(await page.locator('.kpi-row').first().innerText(), /総資産\s*¥0[\s\S]*純資産\s*¥0/);
+  assert.doesNotMatch(await page.locator('.acc-groups').first().innerText(), /テストポイント/);
+  // 入力: 支払方法「ポイント」を選ぶと支払元がポイントの口座になり、残高から減る
+  await go(page, '#/entry');
+  await page.fill('#entry-amount', '300');
+  await page.locator('details.more-fields summary').click();
+  await page.locator('label.field:has-text("支払方法") select').selectOption('ポイント');
+  await waitText(page.locator('#pm-hint'), /テストポイント/);
+  assert.equal(await page.locator('label.field:has(.field-label:text-is("支払元")) select option:checked').innerText(), 'テストポイント');
+  await page.locator('.cat-chip', { hasText: '食費' }).first().click();
+  await page.click('#entry-save');
+  await page.waitForFunction(() => !location.hash.startsWith('#/entry'));
+  await go(page, '#/assets');
+  await waitText(page.locator('#points-list'), /合計\s*¥700/);
+  assert.match(await page.locator('.kpi-row').first().innerText(), /純資産\s*¥0/);
+  // 残高を修正（5,000）した後、同じ日にポイントで 200 円払うと 4,800
+  await page.locator('#points-list .acc-row', { hasText: 'テストポイント' }).click();
+  await page.getByRole('button', { name: '残高を修正' }).click();
+  await page.locator('.sheet').last().locator('label.field:has-text("現在の残高") input').fill('5000');
+  await page.locator('.sheet').last().getByRole('button', { name: '記録' }).click();
+  await waitText(page.locator('#points-list'), /合計\s*¥5,000/);
+  await page.clock.setFixedTime(new Date(FIXED.getTime() + 60_000)); // 1 分後に入力する（同じ日付）
+  await addTx(page, { amount: 200, payee: 'ポイント払い', category: '食費', from: 'テストポイント' });
+  await go(page, '#/assets');
+  await waitText(page.locator('#points-list'), /合計\s*¥4,800/);
+  // 家計の収支ではポイント払いも支出（食費）として数える（従来どおり）
+  await go(page, '#/tx');
+  await waitText(page.locator('.kpi-row'), /支出\s*¥500/);
+  await check();
+  await ctx.close();
+});
+
 test('予算設定と着地予測、定期取引の自動登録', async () => {
   const { ctx, page, check } = await open();
   await go(page, '#/budget');

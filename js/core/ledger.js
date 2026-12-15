@@ -109,16 +109,16 @@ export function byPaymentMethod(txs, accounts) {
 /** 取引が口座に与える増減（符号付き）を [{date, delta}] で返す */
 function flowsByAccount(txs) {
   const m = new Map();
-  const push = (id, date, delta) => {
+  const push = (id, date, delta, at) => {
     if (!m.has(id)) m.set(id, []);
-    m.get(id).push({ date, delta });
+    m.get(id).push({ date, delta, at });
   };
   for (const t of txs) {
-    if (t.type === 'income') push(t.accountId, t.date, t.amount);
-    else if (t.type === 'expense') push(t.accountId, t.date, -t.amount);
+    if (t.type === 'income') push(t.accountId, t.date, t.amount, t.createdAt);
+    else if (t.type === 'expense') push(t.accountId, t.date, -t.amount, t.createdAt);
     else {
-      push(t.accountId, t.date, -t.amount);
-      push(t.toAccountId, t.date, t.amount);
+      push(t.accountId, t.date, -t.amount, t.createdAt);
+      push(t.toAccountId, t.date, t.amount, t.createdAt);
     }
   }
   for (const arr of m.values()) arr.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -154,13 +154,22 @@ export function makeBalanceCalculator(accounts, txs, valuations) {
       }
       return lo;
     };
+    // 残高修正（取引から計算する口座の valuations）は「修正した時点」の残高: 同じ日の取引のうち修正より後に入力したもの
+    // （createdAt が修正の記録時刻より後）は修正後の残高に加える。評価額（snapshot）の口座は従来どおり「その日の終了時点」。
+    const sameDayLate = (snap) => {
+      const t0 = snap.createdAt ?? snap.updatedAt;
+      if (a.valuation === 'snapshot' || !t0) return 0;
+      let s = 0;
+      for (let i = countLE(dates, snap.date) - 1; i >= 0 && f[i].date === snap.date; i--) if (f[i].at && f[i].at > t0) s += f[i].delta;
+      return s;
+    };
     calc.set(a.id, (date) => {
       const n = countLE(dates, date);
       const vi = countLE(v, date, (x) => x.date);
       if (vi > 0) {
         const snap = v[vi - 1];
         const k = countLE(dates, snap.date);
-        return snap.value + (prefix[n] - prefix[k]);
+        return snap.value + sameDayLate(snap) + (prefix[n] - prefix[k]);
       }
       return (date >= a.openingDate ? a.openingBalance : 0) + prefix[n];
     });
@@ -175,11 +184,14 @@ export function makeBalanceCalculator(accounts, txs, valuations) {
 
 /** 資産・負債の集計。balances: Map<accountId, 符号付き残高> */
 export function netWorthFrom(accounts, balanceOf) {
-  const r = { assets: 0, liabilities: 0, net: 0, groups: { cash: 0, invest: 0, other: 0, debt: 0 } };
+  const r = { assets: 0, liabilities: 0, net: 0, points: 0, groups: { cash: 0, invest: 0, other: 0, debt: 0 } };
   for (const a of accounts) {
-    if (!a.includeInNetWorth || a.book === 'allowance') continue; // おこづかいの口座は家計の資産に含めない（js/core/books.js）
-    const b = balanceOf(a.id);
+    if (a.book === 'allowance') continue; // おこづかいの口座は家計の資産に含めない（js/core/books.js）
     const info = ACCOUNT_TYPES[a.type];
+    // ポイントは資産・純資産に含めない（別枠。points に合計だけ返す）
+    if (info.group === 'points') { r.points += balanceOf(a.id); continue; }
+    if (!a.includeInNetWorth) continue;
+    const b = balanceOf(a.id);
     if (info.cls === 'liability') {
       // 負債口座の残高は通常マイナス（=借入）。プラス（過払い）は資産として扱う。
       if (b < 0) r.liabilities += -b;

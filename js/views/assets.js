@@ -80,7 +80,25 @@ function render() {
           icon('right', { size: 16 })));
       }))));
   }
-  root.append(card('口座・資産', accounts.some((a) => !a.archived) ? listCard : empty('口座がありません', h('a', { class: 'btn', href: '#/accounts?new=1' }, '口座を追加')), { action: h('a', { href: '#/accounts', class: 'link-more' }, '管理', icon('right', { size: 16 })) }));
+  // ポイント（資産・純資産に含めない別枠。v0.13.0）
+  const points = accounts.filter((a) => !a.archived && ACCOUNT_TYPES[a.type].group === 'points').sort((a, b) => a.order - b.order);
+  const hasMain = accounts.some((a) => !a.archived && ACCOUNT_TYPES[a.type].group !== 'points');
+  root.append(card('口座・資産', hasMain || !points.length ? listCard : empty('口座がありません', h('a', { class: 'btn', href: '#/accounts?new=1' }, '口座を追加')), { action: h('a', { href: '#/accounts', class: 'link-more' }, '管理', icon('right', { size: 16 })) }));
+  if (points.length) {
+    root.append(card('ポイント（資産に含めない）', h('div', { class: 'acc-groups', id: 'points-list' },
+      h('div', { class: 'acc-group' },
+        h('div', { class: 'acc-group-head' }, h('h3', null, '合計'), h('span', { class: 'amount' }, formatYen(nw.points))),
+        h('ul', { class: 'acc-list' }, points.map((a) => {
+          const b = bal(a.id);
+          const lastVal = vals.filter((v) => v.accountId === a.id).sort((x, y) => (x.date < y.date ? 1 : -1))[0];
+          return h('li', null, h('button', { type: 'button', class: 'acc-row', onclick: () => accountSheet(a) },
+            h('span', { class: 'acc-icon' }, icon('wallet', { size: 18 })),
+            h('span', { class: 'acc-name' }, a.name, h('small', null, ACCOUNT_TYPES[a.type].label, lastVal ? ` ・ 残高修正 ${formatDateJa(lastVal.date)}` : '')),
+            h('span', { class: ['amount', b < 0 && 'tone-neg'] }, formatYen(b)),
+            icon('right', { size: 16 })));
+        }))),
+      h('p', { class: 'small muted' }, '1 ポイント = 1 円として記録します。総資産・純資産・推移・資産構成には含めません。ポイントで支払った分は、入力画面の「支払元」でポイントの口座を選ぶと残高から減ります。'))));
+  }
 
   // 推移
   const ym = currentYm();
@@ -298,8 +316,10 @@ function valuationSheet(a, current) {
   const dt = h('input', { type: 'date', class: 'input', value: app.today() });
   const note = h('input', { class: 'input', maxlength: 200 });
   openSheet(a.valuation === 'snapshot' ? '評価額を記録' : '残高を修正', h('div', null,
-    field(isDebt ? 'その日の終了時点の残高（借入額）' : 'その日の終了時点の残高・評価額', amt), field('日付', dt), field('メモ', note),
-    h('p', { class: 'small muted' }, '記録した金額がその日の残高になります。差額は収入・支出には計上されません。')), {
+    field(a.valuation === 'snapshot' ? (isDebt ? 'その日の終了時点の残高（借入額）' : 'その日の終了時点の残高・評価額') : (isDebt ? '現在の残高（借入額）' : '現在の残高'), amt), field('日付', dt), field('メモ', note),
+    h('p', { class: 'small muted' }, a.valuation === 'snapshot'
+      ? '記録した金額がその日の残高になります。差額は収入・支出には計上されません。'
+      : '記録した金額が修正した時点の残高になります。この後に入力した取引は（同じ日付でも）修正後の残高に反映します。差額は収入・支出には計上されません。')), {
     actions: [{ label: 'キャンセル' }, { label: '記録', primary: true, onClick: async () => {
       const v = parseAmount(amt.value);
       if (v == null || !isValidDate(dt.value)) { toast('金額と日付を入力してください', { type: 'error' }); return false; }

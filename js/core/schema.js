@@ -20,7 +20,7 @@ export const STORES = [
 export const TX_TYPES = ['income', 'expense', 'transfer'];
 export const TX_TYPE_LABEL = { income: '収入', expense: '支出', transfer: '振替' };
 
-/** 口座種別。group: cash=現預金, invest=投資, other=その他資産, debt=負債 */
+/** 口座種別。group: cash=現預金, invest=投資, other=その他資産, debt=負債, points=ポイント（v0.13.0。資産・純資産に含めない別枠） */
 export const ACCOUNT_TYPES = {
   cash: { label: '現金', cls: 'asset', group: 'cash', method: '現金' },
   bank: { label: '銀行預金', cls: 'asset', group: 'cash', method: '口座振替' },
@@ -29,7 +29,7 @@ export const ACCOUNT_TYPES = {
   stock_jp: { label: '国内株式', cls: 'asset', group: 'invest', method: '口座振替', valuation: 'snapshot' },
   stock_foreign: { label: '海外株式', cls: 'asset', group: 'invest', method: '口座振替', valuation: 'snapshot' },
   fund: { label: '投資信託', cls: 'asset', group: 'invest', method: '口座振替', valuation: 'snapshot' },
-  points: { label: 'ポイント', cls: 'asset', group: 'other', method: 'ポイント' },
+  points: { label: 'ポイント', cls: 'asset', group: 'points', method: 'ポイント' },
   other_asset: { label: 'その他資産', cls: 'asset', group: 'other', method: 'その他' },
   credit_card: { label: 'クレジットカード', cls: 'liability', group: 'debt', method: 'クレジットカード' },
   mortgage: { label: '住宅ローン', cls: 'liability', group: 'debt', method: '口座振替' },
@@ -37,7 +37,7 @@ export const ACCOUNT_TYPES = {
   other_loan: { label: 'その他借入金', cls: 'liability', group: 'debt', method: 'その他' },
 };
 
-export const ACCOUNT_GROUP_LABEL = { cash: '現預金', invest: '投資', other: 'その他資産', debt: '負債' };
+export const ACCOUNT_GROUP_LABEL = { cash: '現預金', invest: '投資', other: 'その他資産', debt: '負債', points: 'ポイント' };
 
 export const PAYMENT_METHODS = ['現金', 'クレジットカード', 'デビットカード', '電子マネー', 'QR決済', '口座振替', '振込', 'ポイント', 'その他'];
 
