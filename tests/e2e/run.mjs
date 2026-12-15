@@ -1022,7 +1022,7 @@ test('v0.9.0 のデータ（DB バージョン 2・スキーマ 2）を引き継
   await ctx.close();
 });
 
-test('ポイント: 資産とは別枠、支払方法「ポイント」で支払元をポイントの口座に、残高修正の後の入力も反映', async () => {
+test('ポイント: 資産・家計の収支とは別枠、支払方法「ポイント」で支払元をポイントの口座に、残高修正の後の入力も反映', async () => {
   const { ctx, page, check } = await open();
   // ポイントの口座を追加（開始残高 1,000）
   await go(page, '#/accounts?new=1');
@@ -1045,6 +1045,7 @@ test('ポイント: 資産とは別枠、支払方法「ポイント」で支払
   await page.locator('details.more-fields summary').click();
   await page.locator('label.field:has-text("支払方法") select').selectOption('ポイント');
   await waitText(page.locator('#pm-hint'), /テストポイント/);
+  assert.match(await page.locator('#acc-points-hint').innerText(), /家計の収支.*含めません/);
   assert.equal(await page.locator('label.field:has(.field-label:text-is("支払元")) select option:checked').innerText(), 'テストポイント');
   await page.locator('.cat-chip', { hasText: '食費' }).first().click();
   await page.click('#entry-save');
@@ -1062,9 +1063,17 @@ test('ポイント: 資産とは別枠、支払方法「ポイント」で支払
   await addTx(page, { amount: 200, payee: 'ポイント払い', category: '食費', from: 'テストポイント' });
   await go(page, '#/assets');
   await waitText(page.locator('#points-list'), /合計\s*¥4,800/);
-  // 家計の収支ではポイント払いも支出（食費）として数える（従来どおり）
+  // ポイントの獲得（ポイントの口座への収入）も残高には反映
+  await addTx(page, { type: 'income', amount: 100, payee: 'ポイント獲得', from: 'テストポイント' });
+  await go(page, '#/assets');
+  await waitText(page.locator('#points-list'), /合計\s*¥4,900/);
+  // ポイント払い・ポイントの獲得は家計の収支に含めない（一覧には「ポイント・収支外」と表示）
+  await addTx(page, { amount: 1000, payee: '現金の買い物', category: '食費', from: '財布' });
   await go(page, '#/tx');
-  await waitText(page.locator('.kpi-row'), /支出\s*¥500/);
+  await waitText(page.locator('.kpi-row'), /収入\s*¥0[\s\S]*支出\s*¥1,000/);
+  assert.equal(await page.locator('.tx-row', { hasText: 'ポイント・収支外' }).count(), 3);
+  await go(page, '#/home');
+  assert.doesNotMatch(await page.locator('.card').first().innerText(), /¥1,500|¥1,600/);
   await check();
   await ctx.close();
 });

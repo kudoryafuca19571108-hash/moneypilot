@@ -3,7 +3,7 @@ import { h } from '../ui/dom.js';
 import { icon, logo } from '../ui/icons.js';
 import { card, kpi, progress, amountEl, empty, badge } from '../ui/components.js';
 import { barChart, lineChart, donut } from '../ui/charts.js';
-import { app, householdTxs, catIndex, accountName, backupStatus, currentYm } from '../services.js';
+import { app, householdTxs, householdRecurring, catIndex, accountName, backupStatus, currentYm } from '../services.js';
 import { addMonths, formatYmJa, formatPeriodJa, formatDateJa, ymParts, periodOf } from '../core/dates.js';
 import { monthSummary, byCategory, byMonth, netWorthSeries, netWorthAt, lastMonths, changeRate } from '../core/ledger.js';
 import { monthlyBudgetReport } from '../core/budget.js';
@@ -40,7 +40,7 @@ function render() {
     kpi('貯蓄率', formatPct(cur.savingsRate), { tone: cur.savingsRate == null ? '' : cur.savingsRate >= 0 ? 'pos' : 'neg', sub: '収支 ÷ 収入' })), { cls: 'span-2' });
 
   widgets.budget = () => {
-    const r = monthlyBudgetReport({ ym, today, txs: all, categories: store.list('categories'), budgets: store.list('budgets'), recurring: store.list('recurring') });
+    const r = monthlyBudgetReport({ ym, today, txs: all, categories: store.list('categories'), budgets: store.list('budgets'), recurring: householdRecurring() });
     const t = r.total;
     if (t.budget == null) return card('月間予算', empty('予算が未設定です。', h('a', { class: 'btn btn-small', href: '#/budget' }, '予算を設定')));
     const top = r.rows.filter((x) => x.budget != null).sort((a, b) => (b.rate ?? 0) - (a.rate ?? 0)).slice(0, 3);

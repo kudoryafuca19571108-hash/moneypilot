@@ -145,11 +145,18 @@ function render(params) {
 
     // 口座
     const accLabel = st.type === 'income' ? '入金先' : st.type === 'transfer' ? '振替元（出金）' : '支払元';
-    const accSel = select(accountOptions(), st.accountId, { disabled: linked, onchange: () => { st.accountId = accSel.value; if (st.type !== 'transfer') { st.paymentMethod = methodFor(st.accountId); pm.value = st.paymentMethod; } } });
+    // ポイントの口座の収入・支出は家計の収支に含めない（js/core/books.js）ので、その旨を表示する
+    const accHint = h('span', { class: 'field-hint', id: 'acc-points-hint' });
+    const syncAccHint = () => {
+      const isPt = st.type !== 'transfer' && app.store.get('accounts', st.accountId)?.type === 'points';
+      accHint.textContent = isPt ? 'ポイントの口座: ポイントの残高には反映し、家計の収支（収入・支出・予算・分析）には含めません' : '';
+    };
+    const accSel = select(accountOptions(), st.accountId, { disabled: linked, onchange: () => { st.accountId = accSel.value; syncAccHint(); if (st.type !== 'transfer') { st.paymentMethod = methodFor(st.accountId); pm.value = st.paymentMethod; } } });
+    syncAccHint();
     if (st.type === 'transfer') {
       const toSel = select([{ value: '', label: '選択してください' }, ...accountOptions()], st.toAccountId ?? '', { onchange: () => { st.toAccountId = toSel.value || null; } });
       root.append(h('div', { class: 'grid-2' }, field(accLabel, accSel), field('振替先（入金）', toSel, { hint: 'カードの引き落としは「銀行 → カード」の振替で記録します' })));
-    } else root.append(field(accLabel, accSel));
+    } else root.append(field(accLabel, h('div', null, accSel, accHint)));
 
     // 店舗名（入力候補 + カテゴリ推定）
     const listId = 'payee-list';
@@ -198,6 +205,7 @@ function render(params) {
       if (!pt) { pmHint.textContent = 'ポイントの口座がないため、ポイントの残高には反映されません（資産 → 口座を追加 → 種別「ポイント」）'; return; }
       st.accountId = pt.id;
       accSel.value = pt.id;
+      syncAccHint();
       pmHint.textContent = `支払元をポイントの口座「${pt.name}」にしました（残高から減ります）`;
     } });
     const memo = h('textarea', { class: 'input', rows: 2, maxlength: 2000, placeholder: 'メモ（任意）', oninput: () => { st.memo = memo.value; } });

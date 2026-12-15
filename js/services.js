@@ -8,7 +8,7 @@ import { generateDue } from './core/recurring.js';
 import { buildBackup, backupFileName, encryptBackup } from './core/backup.js';
 import { toCSV } from './core/csv.js';
 import { categoryIndex } from './core/ledger.js';
-import { bookView, bookOf } from './core/books.js';
+import { bookView, bookOf, isPointsAccount } from './core/books.js';
 import { toast } from './ui/components.js';
 import { download } from './ui/dom.js';
 
@@ -29,6 +29,12 @@ export const householdTxs = memoByRev(() => bookView(txs(), app.store.list('acco
 }));
 /** おこづかいから見た取引（受け取りは収入、使い道は支出、家計へ戻した額は支出）。集計専用 */
 export const allowanceTxs = memoByRev(() => bookView(txs(), app.store.list('accounts'), 'allowance', { inCategoryId: catIf('cat_i_inother_1') }));
+/** 家計の予算の着地予測に使う定期取引（おこづかい・ポイントの口座の定期支出は除く） */
+export const householdRecurring = () => {
+  const accounts = app.store.list('accounts');
+  const of = new Map(accounts.map((a) => [a.id, a]));
+  return app.store.list('recurring').filter((r) => { const a = of.get(r.template?.accountId); return bookOf(a) === 'household' && !isPointsAccount(a); });
+};
 export const allowanceAccounts = () => app.store.list('accounts').filter((a) => bookOf(a) === 'allowance');
 
 function memoByRev(fn) {
