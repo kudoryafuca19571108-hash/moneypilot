@@ -8,7 +8,8 @@ import { generateDue } from './core/recurring.js';
 import { buildBackup, backupFileName, encryptBackup } from './core/backup.js';
 import { toCSV } from './core/csv.js';
 import { categoryIndex } from './core/ledger.js';
-import { bookView, bookOf, isPointsAccount } from './core/books.js';
+import { bookView, bookOf } from './core/books.js';
+import { pairPartner } from './core/split.js';
 import { toast } from './ui/components.js';
 import { download } from './ui/dom.js';
 
@@ -29,11 +30,10 @@ export const householdTxs = memoByRev(() => bookView(txs(), app.store.list('acco
 }));
 /** おこづかいから見た取引（受け取りは収入、使い道は支出、家計へ戻した額は支出）。集計専用 */
 export const allowanceTxs = memoByRev(() => bookView(txs(), app.store.list('accounts'), 'allowance', { inCategoryId: catIf('cat_i_inother_1') }));
-/** 家計の予算の着地予測に使う定期取引（おこづかい・ポイントの口座の定期支出は除く） */
+/** 家計の予算の着地予測に使う定期取引（おこづかいの口座の定期支出は除く） */
 export const householdRecurring = () => {
-  const accounts = app.store.list('accounts');
-  const of = new Map(accounts.map((a) => [a.id, a]));
-  return app.store.list('recurring').filter((r) => { const a = of.get(r.template?.accountId); return bookOf(a) === 'household' && !isPointsAccount(a); });
+  const of = new Map(app.store.list('accounts').map((a) => [a.id, a]));
+  return app.store.list('recurring').filter((r) => bookOf(of.get(r.template?.accountId)) === 'household');
 };
 export const allowanceAccounts = () => app.store.list('accounts').filter((a) => bookOf(a) === 'allowance');
 
@@ -80,12 +80,23 @@ export function accountName(id) {
 }
 
 /** 取引の保存。新規・編集とも「元に戻す」可能。 */
-export async function saveTransaction(tx, { silent = false } = {}) {
+/**
+ * 取引を保存。extra: 同じ操作（1 回の「元に戻す」）で保存・削除する取引（ポイント併用の 2 件目など）
+ *   { puts: [取引], dels: [ID] }
+ */
+export async function saveTransaction(tx, { silent = false, extra = null } = {}) {
   const isNew = !app.store.get('transactions', tx.id);
-  const rec = { tags: [], source: { kind: 'manual', ref: null }, ...tx };
-  if (rec.type !== 'transfer') rec.toAccountId = null;
-  else rec.categoryId = null;
-  await app.store.commit([{ store: 'transactions', put: rec }], { label: isNew ? '取引の追加' : '取引の編集' });
+  const norm = (x) => {
+    const r = { tags: [], source: { kind: 'manual', ref: null }, ...x };
+    if (r.type !== 'transfer') r.toAccountId = null;
+    else r.categoryId = null;
+    return r;
+  };
+  const rec = norm(tx);
+  const ops = [{ store: 'transactions', put: rec }];
+  for (const x of extra?.puts ?? []) ops.push({ store: 'transactions', put: norm(x) });
+  for (const id of extra?.dels ?? []) if (app.store.get('transactions', id)) ops.push({ store: 'transactions', del: id });
+  await app.store.commit(ops, { label: isNew ? '取引の追加' : '取引の編集' });
   // 最後に使った口座を記憶（次回入力の初期値）。おこづかいの口座は家計の入力の既定にしない
   const last = { ...(app.store.settings.lastAccount ?? {}) };
   if (bookOf(app.store.get('accounts', rec.accountId)) === 'household') last[rec.type] = rec.accountId;
@@ -95,7 +106,13 @@ export async function saveTransaction(tx, { silent = false } = {}) {
   return rec;
 }
 
-export async function deleteTransactions(ids) {
+export async function deleteTransactions(ids0) {
+  // ポイント併用の取引は 2 件まとめて削除する（js/core/split.js）
+  const ids = [...new Set(ids0)];
+  for (const id of [...ids]) {
+    const p = pairPartner(app.store.get('transactions', id), txs());
+    if (p && !ids.includes(p.id)) ids.push(p.id);
+  }
   const ops = [];
   for (const id of ids) {
     const t = app.store.get('transactions', id);

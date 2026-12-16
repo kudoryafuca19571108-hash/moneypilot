@@ -1022,7 +1022,7 @@ test('v0.9.0 のデータ（DB バージョン 2・スキーマ 2）を引き継
   await ctx.close();
 });
 
-test('ポイント: 資産・家計の収支とは別枠、支払方法「ポイント」で支払元をポイントの口座に、残高修正の後の入力も反映', async () => {
+test('ポイント: 資産とは別枠（収支には含める）、支払方法「ポイント」で支払元をポイントの口座に、残高修正の後の入力も反映', async () => {
   const { ctx, page, check } = await open();
   // ポイントの口座を追加（開始残高 1,000）
   await go(page, '#/accounts?new=1');
@@ -1045,7 +1045,6 @@ test('ポイント: 資産・家計の収支とは別枠、支払方法「ポイ
   await page.locator('details.more-fields summary').click();
   await page.locator('label.field:has-text("支払方法") select').selectOption('ポイント');
   await waitText(page.locator('#pm-hint'), /テストポイント/);
-  assert.match(await page.locator('#acc-points-hint').innerText(), /家計の収支.*含めません/);
   assert.equal(await page.locator('label.field:has(.field-label:text-is("支払元")) select option:checked').innerText(), 'テストポイント');
   await page.locator('.cat-chip', { hasText: '食費' }).first().click();
   await page.click('#entry-save');
@@ -1067,13 +1066,80 @@ test('ポイント: 資産・家計の収支とは別枠、支払方法「ポイ
   await addTx(page, { type: 'income', amount: 100, payee: 'ポイント獲得', from: 'テストポイント' });
   await go(page, '#/assets');
   await waitText(page.locator('#points-list'), /合計\s*¥4,900/);
-  // ポイント払い・ポイントの獲得は家計の収支に含めない（一覧には「ポイント・収支外」と表示）
+  // ポイント払い・ポイントの獲得も家計の収支に含める（v0.15.0。資産・純資産には含めない）
   await addTx(page, { amount: 1000, payee: '現金の買い物', category: '食費', from: '財布' });
   await go(page, '#/tx');
-  await waitText(page.locator('.kpi-row'), /収入\s*¥0[\s\S]*支出\s*¥1,000/);
-  assert.equal(await page.locator('.tx-row', { hasText: 'ポイント・収支外' }).count(), 3);
-  await go(page, '#/home');
-  assert.doesNotMatch(await page.locator('.card').first().innerText(), /¥1,500|¥1,600/);
+  await waitText(page.locator('.kpi-row'), /収入\s*¥100[\s\S]*支出\s*¥1,500/);
+  await check();
+  await ctx.close();
+});
+
+test('ポイント併用: 総額のうち一部をポイントで支払う（2 件の取引・残高・収支・編集・併用の解除・削除）', async () => {
+  const { ctx, page, check } = await open();
+  await go(page, '#/accounts?new=1');
+  await page.locator('label.field:has-text("口座名") input').fill('テストポイント');
+  await page.locator('label.field:has-text("種別") select').selectOption('points');
+  await page.locator('label.field:has-text("開始時点の残高") input').fill('1000');
+  await page.getByRole('button', { name: '保存' }).click();
+  await page.waitForFunction(() => location.hash === '#/accounts');
+  const balances = async () => {
+    await go(page, '#/assets');
+    await page.waitForSelector('#points-list');
+    return { points: await page.locator('#points-list .acc-group-head .amount').innerText(), wallet: await page.locator('.acc-row', { hasText: '財布' }).locator('.amount').innerText() };
+  };
+  // 1,000 円の買い物のうち 300 ポイントを使う
+  await go(page, '#/entry');
+  await page.fill('#entry-amount', '1000');
+  await page.locator('label.field:has-text("支払元") select').first().selectOption({ label: '財布' });
+  await page.locator('input[list="payee-list"]').fill('テスト商店');
+  await page.locator('.cat-chip', { hasText: '食費' }).first().click();
+  await page.getByText('ポイントを併用する').click();
+  await page.fill('#entry-split-points', '300');
+  await waitText(page.locator('#entry-split-hint'), /財布から ¥700、テストポイントから 300 ポイント（合計 ¥1,000）/);
+  await page.click('#entry-save');
+  await page.waitForFunction(() => !location.hash.startsWith('#/entry'));
+  assert.deepEqual(await balances(), { points: '¥700', wallet: '-¥700' });
+  await go(page, '#/tx');
+  await waitText(page.locator('.kpi-row'), /支出\s*¥1,000/);
+  assert.equal(await page.locator('.tx-row', { hasText: 'ポイント併用' }).count(), 2);
+  // ポイント側の行を開いても、総額と併用したポイントで編集できる（400 ポイントに変更）
+  await page.locator('.tx-row', { hasText: 'テスト商店' }).filter({ hasText: '¥300' }).click();
+  await page.waitForSelector('#entry-split-points');
+  assert.equal(await page.inputValue('#entry-amount'), '1,000');
+  assert.equal(await page.inputValue('#entry-split-points'), '300');
+  await page.fill('#entry-split-points', '400');
+  await page.click('#entry-save');
+  await page.waitForFunction(() => location.hash.startsWith('#/tx'));
+  assert.deepEqual(await balances(), { points: '¥600', wallet: '-¥600' });
+  // 併用をやめると 1 件（財布から 1,000 円）になる
+  await go(page, '#/tx');
+  await page.locator('.tx-row', { hasText: 'テスト商店' }).first().click();
+  await page.waitForSelector('#entry-split-points');
+  await page.getByText('ポイントを併用する').click();
+  assert.equal(await page.locator('#entry-split-points').count(), 0);
+  await page.click('#entry-save');
+  await page.waitForFunction(() => location.hash.startsWith('#/tx'));
+  assert.deepEqual(await balances(), { points: '¥1,000', wallet: '-¥1,000' });
+  await go(page, '#/tx');
+  assert.equal(await page.locator('.tx-row').count(), 1);
+  // もう一度併用して保存 → 削除すると 2 件とも消える
+  await page.locator('.tx-row', { hasText: 'テスト商店' }).first().click();
+  await page.getByText('ポイントを併用する').click();
+  await page.fill('#entry-split-points', '250');
+  await page.click('#entry-save');
+  await page.waitForFunction(() => location.hash.startsWith('#/tx'));
+  assert.equal(await page.locator('.tx-row', { hasText: 'ポイント併用' }).count(), 2);
+  await page.locator('.tx-row', { hasText: 'テスト商店' }).first().click();
+  await page.getByRole('button', { name: '削除' }).click();
+  await page.locator('.dialog, .sheet, [role="dialog"]').last().getByRole('button', { name: '削除' }).click();
+  await page.waitForFunction(() => location.hash.startsWith('#/tx'));
+  assert.deepEqual(await balances(), { points: '¥1,000', wallet: '¥0' });
+  // ポイント以上の額や、支払元がポイントの口座のときは保存しない
+  await go(page, '#/entry');
+  await page.fill('#entry-amount', '500');
+  await page.getByText('ポイントを併用する').click();
+  await page.fill('#entry-split-points', '500');
+  await waitText(page.locator('#entry-split-hint'), /少なく/);
   await check();
   await ctx.close();
 });

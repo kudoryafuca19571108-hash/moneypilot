@@ -9,6 +9,8 @@ import { ACCOUNT_TYPES, PAYMENT_METHODS, TX_TYPE_LABEL } from '../core/schema.js
 import { frequentCategories, suggestCategory, payeeCandidates, itemCandidates } from '../core/suggest.js';
 import { formatYen } from '../core/money.js';
 import { firstDate } from '../core/recurring.js';
+import { bookOf, isPointsAccount } from '../core/books.js';
+import { splitParts, splitError, buildSplit } from '../core/split.js';
 
 function defaultAccount(type) {
   const s = app.store.settings;
@@ -39,14 +41,26 @@ function fromTemplate(tpl) {
   };
 }
 
+/** ポイント併用の 2 件なら、支払元の取引を基に「総額 + 併用したポイント」の入力状態にする（js/core/split.js） */
+function splitState(t) {
+  const parts = splitParts(t, txs(), (id) => app.store.get('accounts', id));
+  if (!parts) return null;
+  const { main, points } = parts;
+  return { main, total: main.amount + points.amount, split: { on: true, accountId: points.accountId, amount: points.amount, id: points.id, createdAt: points.createdAt } };
+}
+
 function initialState(params) {
   const today = app.today();
   if (params.id) {
     const t = app.store.get('transactions', params.id);
-    if (t) return { ...structuredClone(t), editing: true, catManual: true };
+    const sp = t && splitState(t);
+    if (sp) return { ...structuredClone(sp.main), amount: sp.total, split: sp.split, editing: true, catManual: true };
+    if (t) { const st = { ...structuredClone(t), editing: true, catManual: true }; delete st.pairId; return st; }
   }
   if (params.copy) {
     const t = app.store.get('transactions', params.copy);
+    const sp = t && splitState(t);
+    if (sp) return { ...fromTemplate(sp.main), amount: sp.total, split: { on: true, accountId: sp.split.accountId, amount: sp.split.amount }, date: today, catManual: true };
     if (t) return { ...fromTemplate(t), date: today, catManual: true };
   }
   if (params.template) {
@@ -144,19 +158,58 @@ function render(params) {
     }
 
     // 口座
+    let drawSplit = null;
     const accLabel = st.type === 'income' ? '入金先' : st.type === 'transfer' ? '振替元（出金）' : '支払元';
-    // ポイントの口座の収入・支出は家計の収支に含めない（js/core/books.js）ので、その旨を表示する
-    const accHint = h('span', { class: 'field-hint', id: 'acc-points-hint' });
-    const syncAccHint = () => {
-      const isPt = st.type !== 'transfer' && app.store.get('accounts', st.accountId)?.type === 'points';
-      accHint.textContent = isPt ? 'ポイントの口座: ポイントの残高には反映し、家計の収支（収入・支出・予算・分析）には含めません' : '';
-    };
-    const accSel = select(accountOptions(), st.accountId, { disabled: linked, onchange: () => { st.accountId = accSel.value; syncAccHint(); if (st.type !== 'transfer') { st.paymentMethod = methodFor(st.accountId); pm.value = st.paymentMethod; } } });
-    syncAccHint();
+    const accSel = select(accountOptions(), st.accountId, { disabled: linked, onchange: () => { st.accountId = accSel.value; if (st.type !== 'transfer') { st.paymentMethod = methodFor(st.accountId); pm.value = st.paymentMethod; } drawSplit?.(); } });
     if (st.type === 'transfer') {
       const toSel = select([{ value: '', label: '選択してください' }, ...accountOptions()], st.toAccountId ?? '', { onchange: () => { st.toAccountId = toSel.value || null; } });
       root.append(h('div', { class: 'grid-2' }, field(accLabel, accSel), field('振替先（入金）', toSel, { hint: 'カードの引き落としは「銀行 → カード」の振替で記録します' })));
-    } else root.append(field(accLabel, h('div', null, accSel, accHint)));
+    } else root.append(field(accLabel, accSel));
+
+    // ポイント併用（支出のみ）: 総額のうち一部をポイントで支払う。保存すると支払元とポイントの口座の 2 件の取引になる
+    if (st.type === 'expense' && !linked) {
+      const splitBox = h('div', { class: 'split-box', id: 'entry-split' });
+      let splitHint = null;
+      const updateHint = () => {
+        if (!splitHint || !st.split?.on) return;
+        const total = amount.getAmount();
+        const main = app.store.get('accounts', st.accountId);
+        const pt = app.store.get('accounts', st.split.accountId);
+        const err = total ? splitError({ total, points: st.split.amount, mainAccount: main, pointsAccount: pt }) : null;
+        splitHint.classList.toggle('tone-neg', !!err);
+        splitHint.textContent = err ?? (total && st.split.amount
+          ? `${main?.name ?? '支払元'}から ${formatYen(total - st.split.amount)}、${pt?.name ?? 'ポイント'}から ${st.split.amount.toLocaleString()} ポイント（合計 ${formatYen(total)}）として記録します`
+          : '支払総額を上の金額に、ポイントで支払った分をここに入力します');
+      };
+      drawSplit = () => {
+        clear(splitBox);
+        splitHint = null;
+        const main = app.store.get('accounts', st.accountId);
+        if (isPointsAccount(main)) { if (st.split) st.split.on = false; return; } // 全額ポイント払い
+        const pts = app.store.list('accounts').filter((a) => !a.archived && isPointsAccount(a) && bookOf(a) === bookOf(main)).sort((a, b) => a.order - b.order);
+        const on = !!st.split?.on;
+        splitBox.append(toggle('ポイントを併用する（一部をポイントで支払う）', on, (v) => {
+          if (v && !pts.length) { st.split = { on: false }; drawSplit(); return; }
+          st.split = { ...(st.split ?? {}), on: v, accountId: st.split?.accountId && pts.some((a) => a.id === st.split.accountId) ? st.split.accountId : pts[0]?.id };
+          drawSplit();
+          if (v) splitBox.querySelector('#entry-split-points')?.focus();
+        }));
+        if (!pts.length) {
+          splitBox.append(h('p', { class: 'field-hint' }, 'ポイントの口座がありません（資産 → 口座を追加 → 種別「ポイント」）'));
+          return;
+        }
+        if (!on) return;
+        if (!pts.some((a) => a.id === st.split.accountId)) st.split.accountId = pts[0].id;
+        const ptSel = select(pts.map((a) => ({ value: a.id, label: a.name })), st.split.accountId, { 'aria-label': 'ポイントの口座', onchange: () => { st.split.accountId = ptSel.value; updateHint(); } });
+        const ptAmt = moneyInput(st.split.amount, { id: 'entry-split-points', placeholder: '0', 'aria-label': '使ったポイント', oninput: () => { st.split.amount = ptAmt.getAmount(); updateHint(); } });
+        splitHint = h('span', { class: 'field-hint', id: 'entry-split-hint' });
+        splitBox.append(h('div', { class: 'grid-2' }, field('ポイントの口座', ptSel), field('使ったポイント', ptAmt)), splitHint);
+        updateHint();
+      };
+      amount.addEventListener('input', () => updateHint());
+      root.append(splitBox);
+      drawSplit();
+    }
 
     // 店舗名（入力候補 + カテゴリ推定）
     const listId = 'payee-list';
@@ -205,7 +258,7 @@ function render(params) {
       if (!pt) { pmHint.textContent = 'ポイントの口座がないため、ポイントの残高には反映されません（資産 → 口座を追加 → 種別「ポイント」）'; return; }
       st.accountId = pt.id;
       accSel.value = pt.id;
-      syncAccHint();
+      drawSplit?.();
       pmHint.textContent = `支払元をポイントの口座「${pt.name}」にしました（残高から減ります）`;
     } });
     const memo = h('textarea', { class: 'input', rows: 2, maxlength: 2000, placeholder: 'メモ（任意）', oninput: () => { st.memo = memo.value; } });
@@ -224,6 +277,11 @@ function render(params) {
       st.item = item.value.trim();
       const err = validate(st);
       if (err) { toast(err, { type: 'error' }); return; }
+      const useSplit = st.type === 'expense' && !linked && st.split?.on;
+      if (useSplit) {
+        const e2 = splitError({ total: st.amount, points: st.split.amount, mainAccount: app.store.get('accounts', st.accountId), pointsAccount: app.store.get('accounts', st.split.accountId) });
+        if (e2) { toast(e2, { type: 'error' }); return; }
+      }
       const tx = {
         id: st.id ?? newId('tx'), date: st.date, type: st.type, amount: st.amount, categoryId: st.type === 'transfer' ? null : st.categoryId,
         accountId: st.accountId, toAccountId: st.type === 'transfer' ? st.toAccountId : null, payee: st.payee, item: st.type === 'transfer' ? '' : st.item ?? '', memo: st.memo ?? '',
@@ -231,15 +289,24 @@ function render(params) {
         tags: st.tags ?? [], source: st.source ?? { kind: st.templateId ? 'template' : 'manual', ref: null },
         ...(st.linkId ? { linkId: st.linkId } : {}), ...(st.recurringId ? { recurringId: st.recurringId } : {}), ...(st.createdAt ? { createdAt: st.createdAt } : {}),
       };
+      let extra = null;
+      if (useSplit) {
+        const [main, pt] = buildSplit(tx, { points: st.split.amount, pointsAccountId: st.split.accountId, pointsId: st.split.id ?? newId('tx'), pairId: st.pairId ?? newId('pair'), pointsCreatedAt: st.split.createdAt });
+        Object.assign(tx, main);
+        extra = { puts: [pt] };
+      } else {
+        delete tx.pairId;
+        if (st.split?.id) extra = { dels: [st.split.id] }; // 併用をやめた・種別を変えた
+      }
       try {
-        await saveTransaction(tx);
+        await saveTransaction(tx, { extra });
       } catch (e) { toast(e.message, { type: 'error' }); return; }
       if (st.templateId) {
         const tp = app.store.get('templates', st.templateId);
         if (tp) await app.store.commit([{ store: 'templates', put: { ...tp, useCount: (tp.useCount ?? 0) + 1, lastUsedAt: new Date().toISOString() } }], { undoable: false });
       }
       if (cont) {
-        Object.assign(st, { id: undefined, amount: null, payee: '', item: '', memo: '', categoryId: null, catManual: false, excluded: false, templateId: null });
+        Object.assign(st, { id: undefined, amount: null, payee: '', item: '', memo: '', categoryId: null, catManual: false, excluded: false, templateId: null, split: st.split ? { on: false, accountId: st.split.accountId } : undefined, pairId: undefined, createdAt: undefined });
         draw();
         root.querySelector('#entry-amount')?.focus();
       } else app.navigate(st.editing ? listRoute(st) : app.prevHash ?? '#/home');
@@ -255,7 +322,7 @@ function render(params) {
         h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => saveAsTemplate(st, amount.getAmount()) }, icon('star', { size: 18 }), 'テンプレートに登録'),
         h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => makeRecurring(st, amount.getAmount()) }, icon('repeat', { size: 18 }), '定期取引にする'),
         h('button', { type: 'button', class: 'btn btn-ghost tone-neg', onclick: async () => {
-          if (await confirmDialog('この取引を削除しますか？（直後なら「元に戻す」で復元できます）', { danger: true, confirmText: '削除' })) {
+          if (await confirmDialog(st.split?.id ? 'この支払い（支払元とポイントの 2 件の取引）を削除しますか？（直後なら「元に戻す」で復元できます）' : 'この取引を削除しますか？（直後なら「元に戻す」で復元できます）', { danger: true, confirmText: '削除' })) {
             await deleteTransactions([st.id]);
             app.navigate(listRoute(st));
           }

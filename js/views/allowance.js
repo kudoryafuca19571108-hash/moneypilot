@@ -72,7 +72,7 @@ function render() {
     const sub = t.type === 'transfer' ? `${accountName(t.accountId)} → ${accountName(t.toAccountId)}` : `${idx.nameOf(t.categoryId)} ・ ${accountName(t.accountId)}`;
     return h('li', null, h('a', { class: 'tx-row', href: `#/entry?id=${encodeURIComponent(t.id)}` },
       h('span', { class: ['tx-icon', `tx-${v.type}`] }, icon(v.type === 'income' ? 'arrowDown' : v.type === 'expense' ? 'arrowUp' : 'swap', { size: 18 })),
-      h('div', { class: 'tx-main' }, h('div', { class: 'tx-title' }, title, t.payee && t.item && h('span', { class: 'tx-item' }, ` ・ ${t.item}`), cross && badge('家計', 'info')), h('div', { class: 'tx-sub' }, formatDateJa(t.date), ' ・ ', sub, t.memo && h('span', { class: 'tx-memo' }, ` ・ ${t.memo}`))),
+      h('div', { class: 'tx-main' }, h('div', { class: 'tx-title' }, title, t.payee && t.item && h('span', { class: 'tx-item' }, ` ・ ${t.item}`), t.pairId && badge('ポイント併用', 'info'), cross && badge('家計', 'info')), h('div', { class: 'tx-sub' }, formatDateJa(t.date), ' ・ ', sub, t.memo && h('span', { class: 'tx-memo' }, ` ・ ${t.memo}`))),
       amountEl(v.amount, { type: v.type })));
   })) : empty('この月の入出金はありません')));
 

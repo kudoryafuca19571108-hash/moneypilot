@@ -3,8 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { netWorthFrom, netWorthAt, makeBalanceCalculator } from '../../js/core/ledger.js';
 import { normalizeAccount, ACCOUNT_TYPES } from '../../js/core/schema.js';
-import { bookView } from '../../js/core/books.js';
-import { summarize, byCategory } from '../../js/core/ledger.js';
 
 const acc = (id, type, extra = {}) => normalizeAccount({ id, name: id, type, openingBalance: 0, openingDate: '2026-01-01', ...extra });
 
@@ -49,24 +47,45 @@ test('残高修正: 同じ日の取引のうち修正より後に入力したも
   assert.equal(makeBalanceCalculator([acc('bank', 'bank'), acc('pt', 'points')], tr, [val]).balanceAt('pt', D), 5300);
 });
 
-test('ポイント: ポイントの口座の収入・支出は家計（おこづかいも）の収支に含めない。振替はそのまま', () => {
-  const accounts = [acc('wallet', 'cash'), acc('pt', 'points'), acc('apt', 'points', { book: 'allowance' }), acc('awallet', 'cash', { book: 'allowance' })];
+test('ポイント併用: 2 件の取引（支払元 = 総額 − ポイント、ポイントの口座 = ポイント）で残高・収支が合う', async () => {
+  const { buildSplit, splitParts, splitError, pairPartner } = await import('../../js/core/split.js');
+  const { summarize } = await import('../../js/core/ledger.js');
+  const accounts = [acc('wallet', 'cash', { openingBalance: 5000 }), acc('pt', 'points', { openingBalance: 1000 }), acc('apt', 'points', { book: 'allowance' })];
+  const of = (id) => accounts.find((a) => a.id === id);
+  const base = { id: 'm1', date: '2026-05-01', type: 'expense', amount: 1000, accountId: 'wallet', categoryId: 'food', payee: 'スーパー', item: '牛乳', memo: '', paymentMethod: '現金', excluded: false, recurringId: 'rec1' };
+  const [main, pt] = buildSplit(base, { points: 300, pointsAccountId: 'pt', pointsId: 'p1', pairId: 'pair_1' });
+  assert.deepEqual([main.id, main.accountId, main.amount, main.pairId], ['m1', 'wallet', 700, 'pair_1']);
+  assert.deepEqual([pt.id, pt.accountId, pt.amount, pt.pairId, pt.paymentMethod, pt.payee, pt.item, pt.categoryId], ['p1', 'pt', 300, 'pair_1', 'ポイント', 'スーパー', '牛乳', 'food']);
+  assert.equal(pt.recurringId, undefined); // 定期取引の記録は支払元の 1 件だけ
+  const txs = [main, pt];
+  const calc = makeBalanceCalculator(accounts, txs, []);
+  assert.equal(calc.balanceAt('wallet', '2026-05-31'), 4300);
+  assert.equal(calc.balanceAt('pt', '2026-05-31'), 700);
+  assert.equal(summarize(txs).expense, 1000); // 収支には総額（ポイント分も含む）
+  assert.equal(pairPartner(main, txs).id, 'p1');
+  assert.deepEqual(Object.fromEntries(Object.entries(splitParts(pt, txs, of)).map(([k, v]) => [k, v.id])), { main: 'm1', points: 'p1' });
+  assert.equal(splitParts({ ...main, pairId: 'none' }, txs, of), null);
+  // 入力チェック
+  const W = of('wallet');
+  const P = of('pt');
+  assert.equal(splitError({ total: 1000, points: 300, mainAccount: W, pointsAccount: P }), null);
+  assert.match(splitError({ total: 1000, points: 1000, mainAccount: W, pointsAccount: P }), /少なく/);
+  assert.match(splitError({ total: 1000, points: 0, mainAccount: W, pointsAccount: P }), /使ったポイント/);
+  assert.match(splitError({ total: 1000, points: 300, mainAccount: P, pointsAccount: P }), /ポイント以外/);
+  assert.match(splitError({ total: 1000, points: 300, mainAccount: W, pointsAccount: of('apt') }), /同じ帳簿/);
+  assert.match(splitError({ total: 1000, points: 300, mainAccount: W, pointsAccount: W }), /ポイントの口座/);
+});
+
+test('ポイント: v0.15.0 からポイントの口座の収入・支出は家計の収支に含める（資産・純資産には含めない）', async () => {
+  const { bookView } = await import('../../js/core/books.js');
+  const { summarize } = await import('../../js/core/ledger.js');
+  const accounts = [acc('wallet', 'cash'), acc('pt', 'points')];
   const txs = [
-    { id: 'e1', type: 'expense', amount: 1000, accountId: 'wallet', categoryId: 'food', date: '2026-04-01' },
-    { id: 'e2', type: 'expense', amount: 300, accountId: 'pt', categoryId: 'food', date: '2026-04-02' }, // ポイント払い
-    { id: 'i1', type: 'income', amount: 120, accountId: 'pt', categoryId: 'inother', date: '2026-04-03' }, // ポイント獲得
-    { id: 'e3', type: 'expense', amount: 50, accountId: 'apt', categoryId: 'food', date: '2026-04-04' }, // おこづかいのポイント
+    { id: 'e1', type: 'expense', amount: 1000, accountId: 'wallet', date: '2026-04-01' },
+    { id: 'e2', type: 'expense', amount: 300, accountId: 'pt', date: '2026-04-02' },
+    { id: 'i1', type: 'income', amount: 120, accountId: 'pt', date: '2026-04-03' },
   ];
-  const hv = bookView(txs, accounts, 'household');
-  assert.deepEqual(hv.map((t) => [t.id, !!t.excluded, !!t.viaPoints]), [['e1', false, false], ['e2', true, true], ['i1', true, true]]);
-  const s = summarize(hv);
-  assert.equal(s.expense, 1000);
-  assert.equal(s.income, 0);
-  const cats = [{ id: 'food', name: '食費', kind: 'expense', parentId: null }, { id: 'inother', name: 'その他', kind: 'income', parentId: null }];
-  assert.deepEqual(byCategory(hv, cats).map((r) => r.amount ?? r.value ?? r.total), [1000]);
-  const av = bookView(txs, accounts, 'allowance');
-  assert.equal(summarize(av).expense, 0);
-  // 元の取引は変えない（残高はポイント払いで減る）
-  assert.equal(txs[1].excluded, undefined);
-  assert.equal(makeBalanceCalculator(accounts, txs, []).balanceAt('pt', '2026-04-30'), -180);
+  const s = summarize(bookView(txs, accounts, 'household'));
+  assert.equal(s.expense, 1300);
+  assert.equal(s.income, 120);
 });

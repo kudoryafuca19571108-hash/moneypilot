@@ -248,6 +248,9 @@ select.input { appearance: auto; }
 .date-row .input { flex: 1; min-width: 150px; }
 .more-fields { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
 .more-fields summary { cursor: pointer; font-size: 13.5px; color: var(--text-2); font-weight: 600; }
+.split-box:empty { display: none; }
+.split-box { margin-bottom: 14px; }
+.split-box .grid-2 { margin-top: 8px; }
 .more-fields[open] summary { margin-bottom: 10px; }
 .notice { display: flex; gap: 10px; align-items: center; border-radius: 10px; padding: 10px 12px; font-size: 13.5px; flex-wrap: wrap; }
 .notice > span { flex: 1; min-width: 180px; }
